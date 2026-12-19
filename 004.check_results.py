@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Validate completed runs and report the state of the 70 calculations."""
+
+import csv
+import itertools
+import json
+import math
+import os
+from pathlib import Path
+import re
+import statistics
+import subprocess
+
+ROOT = Path(__file__).resolve().parent
+MANIFEST = ROOT / "zzz.inputs/experiment.json"
+
+
+def write_json(path, data):
+    path = Path(path)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def mol2_records(path):
+    # DOCK writes score annotations immediately before each MOL2 record.
+    fields = {}
+    with Path(path).open() as f:
+        for line in f:
+            match = re.search(r"Similarity_Island_(\w+):\s*(.*?)\s*$", line)
+            if match:
+                fields[match[1]] = match[2]
+            if line.strip() == "@<TRIPOS>MOLECULE":
+                yield next(f).strip(), fields
+                fields = {}
+
+
+def collect(case, manifest):
+    directory = ROOT / case["directory"]
+    log = (directory / "islands.out").read_text()
+    console = (directory / "execution.log").read_text()
+    if re.search(r"\bERROR:", log + console):
+        raise RuntimeError("DOCK reported an error.")
+    if log.count("Similarity Island clustering complete.") != 1:
+        raise RuntimeError("Missing or duplicate clustering completion.")
+
+    def number(pattern):
+        matches = re.findall(pattern, log, re.MULTILINE)
+        if len(matches) != 1:
+            raise RuntimeError(f"Missing or duplicate summary: {pattern}")
+        return int(matches[0])
+
+    n = manifest["population"]
+    islands = number(r"^Total Islands:[ \t]*(\d+)[ \t]*$")
+    calculations = number(r"^Total [A-Za-z_]+ Calculations:[ \t]*(\d+)[ \t]*$")
+    if (number(r"^Molecules Clustered:[ \t]*(\d+)[ \t]*$") != n
+            or number(r"^Molecules rescored:[ \t]*(\d+)[ \t]*$") != n):
+        raise RuntimeError("Unexpected clustered or rescored population.")
+
+    entries = re.findall(r"^[^\n]+ ISLAND[ \t]+(\d+)[ \t]*\n"
+                         r"Island Head:[ \t]*(.*?)\n"
+                         r"Island Size:[ \t]*(\d+)[ \t]*$", log, re.MULTILINE)
+    sizes = {int(i): (head.strip(), int(s)) for i, head, s in entries}
+    if len(entries) != islands or len(sizes) != islands or sum(s for _, s in sizes.values()) != n:
+        raise RuntimeError("Inconsistent island summary.")
+
+    counts = {}
+    member_scores = {metric: [] for metric in case["metrics"]}
+    ranks_seen = set()
+    inputs = mol2_records(ROOT / manifest["ligand"])
+    outputs = mol2_records(directory / "islands_clustered.mol2")
+    count = 0
+    for source, output in itertools.zip_longest(inputs, outputs):
+        if source is None or output is None or source[0] != output[0]:
+            raise RuntimeError("Missing or reordered molecular records.")
+        name, f = output
+        i, rank, size = map(int, (f["ID"], f["Rank"], f["Cluster_Size"]))
+        head, expected_size = sizes[i]
+        if (size != expected_size or f["Head"] != head or not 1 <= rank <= size
+                or (i, rank) in ranks_seen):
+            raise RuntimeError("Inconsistent island annotation.")
+        ranks_seen.add((i, rank))
+        counts[i] = counts.get(i, 0) + 1
+        head_role = rank == 1
+        if f["Role"] != ("HEAD" if head_role else "MEMBER") or (head_role and name != head):
+            raise RuntimeError("Incorrect island head/member annotation.")
+        for metric, values in member_scores.items():
+            v = float(f[metric])
+            if not math.isfinite(v):
+                raise RuntimeError(f"Nonfinite {metric} score.")
+            if not head_role:
+                values.append(v)
+        count += 1
+    if count != n or counts != {i: s for i, (_, s) in sizes.items()}:
+        raise RuntimeError("Incorrect output population.")
+
+    if "FPS" in member_scores and (directory / "islands_fps.dat").stat().st_size == 0:
+        raise RuntimeError("Missing FPS output.")
+
+    pairs = re.findall(r"MPI candidate evaluations on rank\s+(\d+):\s*(\d+)", log)
+    workload = {int(rank): int(value) for rank, value in pairs}
+    if manifest["ranks"] > 1:
+        if (not re.search(rf"Similarity Island MPI processes:\s*{manifest['ranks']}\b", log)
+                or "MPI molecular input agreement: PASS" not in log
+                or len(pairs) != manifest["ranks"]
+                or set(workload) != set(range(manifest["ranks"]))):
+            raise RuntimeError("MPI diagnostics incomplete.")
+
+    lengths = [s for _, s in sizes.values()]
+    singletons = lengths.count(1)
+    return {
+        "population": n, "total_islands": islands, "mean_island_size": n / islands,
+        "largest_island": max(lengths), "singletons": singletons,
+        "singleton_fraction": singletons / islands,
+        "similarity_calculations": calculations,
+        "member_scores": {metric: {
+            "count": len(values), "mean": statistics.mean(values) if values else None,
+            "median": statistics.median(values) if values else None,
+        } for metric, values in member_scores.items()},
+        "rank_workload": workload,
+    }
+
+
+def report():
+    manifest = json.loads(MANIFEST.read_text())
+    jobs = {}
+    try:
+        result = subprocess.check_output(
+            ["squeue", "-h", "-r", "-u", os.environ["USER"], "-o", "%i|%T"],
+            text=True, stderr=subprocess.DEVNULL)
+        jobs = dict(line.split("|", 1) for line in result.splitlines())
+        scheduler_available = True
+    except (OSError, KeyError, subprocess.CalledProcessError):
+        scheduler_available = False
+    receipt = ROOT / "zzz.logs/submission.txt"
+    job_id = receipt.read_text().strip().split(";")[0] if receipt.exists() else ""
+    rows = []
+    for case in manifest["cases"]:
+        folder = ROOT / case["directory"]
+        file = folder / "statistics.json"
+        data = json.loads(file.read_text()) if file.exists() else {}
+        array_id = f"{job_id}_{case['task']}"
+        state = jobs.get(array_id)
+        status = data.get("status")
+        if status == "completed":
+            if not all((folder / f).is_file() for f in
+                       ["islands.in", "islands.out", "islands_clustered.mol2", "execution.log"]
+                       + (["islands_fps.dat"] if "FPS" in case["metrics"] else [])):
+                status = "missing"
+        elif status == "running":
+            run_id = f"{data.get('array_job_id')}_{case['task']}"
+            if scheduler_available and run_id not in jobs:
+                status = "incomplete"
+        elif status != "failed":
+            status = ("missing" if not (folder / "islands.in").is_file()
+                      else "pending" if state else "ready")
+        rows.append({"method": case["method"], "configuration": case["name"],
+                     "status": status, "array_task": array_id if job_id else "",
+                     "slurm_state": state or "",
+                     "error": data.get("error", "")})
+    destination = ROOT / "zzz.analysis/calculation_status.csv"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    for method in dict.fromkeys(row["method"] for row in rows):
+        from collections import Counter
+        print(method, dict(Counter(r["status"] for r in rows if r["method"] == method)))
+    print(f"Status: {destination}")
+    return rows
+
+
+if __name__ == "__main__":
+    report()

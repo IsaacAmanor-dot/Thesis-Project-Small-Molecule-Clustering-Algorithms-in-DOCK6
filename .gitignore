@@ -1,0 +1,8 @@
+zzz.inputs/
+zzz.executables/
+zzz.logs/
+zzz.results/
+zzz.analysis/
+__pycache__/
+*.pyc
+initialize_smi_benchmark.sh
