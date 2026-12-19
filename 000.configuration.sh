@@ -58,11 +58,11 @@ export MG_GRID_DIR="$MG_ROOT/grids"
 # Slurm requests are centralized here, not duplicated in the job script.
 export JOB_NAME="SMI_Benchmark"
 export PARTITION="rn-long-40core"
-export WALLTIME="2-00:00:00"
+export WALLTIME="8-00:00:00"
 export CORES_PER_NODE=40
 export MPI_RANKS=40
 export MAX_NODES=7
-export CASE_TIMEOUT=172800
+export CASE_TIMEOUT=691200
 export GCC_MODULE="gcc/13.2.0"
 export MPI_MODULE="mpich/gcc/3.4.2"
 export OMP_NUM_THREADS=1
