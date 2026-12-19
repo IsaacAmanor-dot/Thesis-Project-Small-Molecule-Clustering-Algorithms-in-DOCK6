@@ -21,6 +21,8 @@ sequentially. MPI ranks cooperate on one cutoff at a time.
 
 ## Results
 
+FPS calculations evaluate molecular footprints internally without exporting footprint data files.
+
 All scientific outputs are under `zzz.results/<method>/<cutoff>/`.
 Non-root MPI log files are retained under `zzz.logs/<method>/<cutoff>/<job_id>/`.
 The initial input text, cutoff values, configuration and asset checksums

@@ -209,7 +209,6 @@ def prepare():
             if "FPS" in metrics:
                 p.update(parameters(c["DOCK_FPS_PARAMETERS"]))
                 p["similarity_island_fps_receptor_filename"] = rel("zzz.inputs/receptor.mol2")
-                p["similarity_island_fps_data_file"] = "islands_fps.dat"
                 if task == 6:
                     p["similarity_island_fps_type"] = "multigrid"
                     p["similarity_island_fps_number_of_grids"] = len(prefixes)

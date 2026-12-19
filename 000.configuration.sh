@@ -82,13 +82,12 @@ descriptor_use_dock3.5 no
 PARAMETERS
 )"
 
-# FPS uses the validated total Euclidean score and combined footprint export.
+# FPS uses the validated total Euclidean score without footprint data export.
 export DOCK_FPS_PARAMETERS="$(cat <<'PARAMETERS'
 similarity_island_fps_compare_type euclidean
 similarity_island_fps_score_type total
 similarity_island_fps_vdw_rep_rad_scale 1.0
-similarity_island_fps_write_data yes
-similarity_island_fps_data_mode combined
+similarity_island_fps_write_data no
 PARAMETERS
 )"
 export DOCK_CARTESIAN_PARAMETERS="$(cat <<'PARAMETERS'

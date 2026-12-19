@@ -94,9 +94,6 @@ def collect(case, manifest):
     if count != n or counts != {i: s for i, (_, s) in sizes.items()}:
         raise RuntimeError("Incorrect output population.")
 
-    if "FPS" in member_scores and (directory / "islands_fps.dat").stat().st_size == 0:
-        raise RuntimeError("Missing FPS output.")
-
     pairs = re.findall(r"MPI candidate evaluations on rank\s+(\d+):\s*(\d+)", log)
     workload = {int(rank): int(value) for rank, value in pairs}
     if manifest["ranks"] > 1:
@@ -144,8 +141,7 @@ def report():
         status = data.get("status")
         if status == "completed":
             if not all((folder / f).is_file() for f in
-                       ["islands.in", "islands.out", "islands_clustered.mol2", "execution.log"]
-                       + (["islands_fps.dat"] if "FPS" in case["metrics"] else [])):
+                       ["islands.in", "islands.out", "islands_clustered.mol2", "execution.log"]):
                 status = "missing"
         elif status == "running":
             run_id = f"{data.get('array_job_id')}_{case['task']}"
