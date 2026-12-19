@@ -160,10 +160,100 @@ def report():
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
+    from collections import Counter
+
+    states = (
+        "completed", "running", "pending", "ready",
+        "failed", "incomplete", "missing"
+    )
+
+    labels = (
+        "Done", "Running", "Waiting", "Ready",
+        "Failed", "Incomplete", "Missing"
+    )
+
+    header = (
+        f"{'Clustering Method':<26}"
+        + "".join(f"{label:>12}" for label in labels)
+        + f"{'Progress':>12}"
+    )
+
+    separator = "-" * len(header)
+
+    print()
+    print("SIMILARITY ISLAND MPI BENCHMARK")
+    print(f"Molecular population : {manifest['population']:,}")
+    print(f"MPI ranks            : {manifest['ranks']}")
+    print(f"Total calculations   : {len(rows)}")
+    print(f"Slurm array job      : {job_id or 'Not submitted'}")
+    print(header)
+    print(separator)
+
+    def print_row(name, selected):
+        counts = Counter(row["status"] for row in selected)
+        progress = 100 * counts["completed"] / len(selected)
+
+        print(
+            f"{name:<26}"
+            + "".join(f"{counts[state]:>12}" for state in states)
+            + f"{progress:>11.1f}%"
+        )
+
     for method in dict.fromkeys(row["method"] for row in rows):
-        from collections import Counter
-        print(method, dict(Counter(r["status"] for r in rows if r["method"] == method)))
-    print(f"Status: {destination}")
+        selected = [row for row in rows if row["method"] == method]
+        print_row(method, selected)
+
+    print(separator)
+    print_row("TOTAL", rows)
+
+    completed = sum(row["status"] == "completed" for row in rows)
+    progress = completed / len(rows)
+
+    width = 50
+    filled = int(width * progress)
+    bar = "#" * filled + "-" * (width - filled)
+
+    print()
+    print(f"Overall progress: [{bar}] {100 * progress:.1f}%")
+    print(f"Completed: {completed}/{len(rows)} calculations")
+
+    # Identify the active cutoff for each running method.
+    active = [row for row in rows if row["status"] == "running"]
+
+    if active:
+        print()
+        print("CURRENTLY RUNNING")
+        print("-" * 72)
+        print(f"{'Method':<26}{'Configuration':<26}{'Array task':<20}")
+        print("-" * 72)
+
+        for row in active:
+            print(
+                f"{row['method']:<26}"
+                f"{row['configuration']:<26}"
+                f"{row['array_task']:<20}"
+            )
+
+    # Report calculations that require attention.
+    problems = [
+        row for row in rows
+        if row["status"] in ("failed", "incomplete", "missing")
+    ]
+
+    if problems:
+        print()
+        print("CALCULATIONS REQUIRING ATTENTION")
+        print("-" * 72)
+
+        for row in problems:
+            print(
+                f"{row['method']}/{row['configuration']}: "
+                f"{row['status']} -- {row['error']}"
+            )
+
+    print()
+    print(f"Status report: {destination}")
+
     return rows
 
 
