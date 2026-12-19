@@ -85,6 +85,13 @@ def prepare():
                 "RESULT_ROOT", "ANALYSIS_ROOT"):
         Path(c[key]).mkdir(parents=True, exist_ok=True)
 
+    # Require a validated system-specific grid generation.
+    if not Path(c["SOURCE_MANIFEST"]).is_file():
+        raise RuntimeError(
+            "MultiGrid preparation incomplete. "
+            "Run the grid generation workflow first."
+        )
+
     # Validate that this is the full ordered molecular population.
     with Path(c["LIGAND_FILE"]).open("rb") as f:
         population = sum(line.strip() == b"@<TRIPOS>MOLECULE" for line in f)

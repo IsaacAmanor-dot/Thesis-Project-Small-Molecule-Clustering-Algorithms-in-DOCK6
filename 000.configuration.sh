@@ -2,28 +2,58 @@
 
 # Edit this file when moving the experiment to another system or library.
 export WORK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-export SI_ROOT="$(dirname "$WORK_ROOT")"
+# Original project location; this experiment runs in scratch.
+export SI_ROOT="/gpfs/projects/rizzo/iamanor/DOCK6_Development/Similarity_Island"
 
-export SYSTEM="2ITY"
-export POPULATION=5282
-export LIGAND_FILE="$SI_ROOT/TesTING_SMI_2/000_VS_For_DOCKING_SCORE/Dock_Scored_Molecules_for_SMI_Clustering_scored.mol2"
+export SYSTEM="1O86"
+export POPULATION=2447319
 
-# Source files are copied into the benchmark; the existing suite is not run.
-export REFERENCE_INPUTS="$SI_ROOT/002_SMI_MPI_Regression/DOCK6-Similarity-Island-Regression-and-Benchmarking/inputs"
-export SOURCE_MANIFEST="$REFERENCE_INPUTS/asset_manifest.json"
+export SYSTEM_DIR="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/001_Systems_Files/004_One_System/1O86"
+
+export LIGAND_FILE="/gpfs/projects/rizzo/iamanor/Collaborations/Pak/13_09_2026_382_Achor_DN/DOCK6-Multi-System-DeNovo/combined/All_DN_Generated.mol2"
+
+# Native DOCK executables and parameter files.
+export DOCK_ROOT="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev"
+export DOCK_BIN="$DOCK_ROOT/bin/dock6.mpi"
+export BASELINE="$SI_ROOT/dock6_si_614_mpi/bin/dock6"
+
+export PARAMETER_SOURCE="$SI_ROOT/002_SMI_MPI_Regression/DOCK6-Similarity-Island-Regression-and-Benchmarking/inputs/parameters"
+
+export SOURCE_VDW_FILE="$PARAMETER_SOURCE/vdw_AMBER_parm99.defn"
+export SOURCE_FLEX_FILE="$PARAMETER_SOURCE/flex.defn"
+export SOURCE_PH4_FILE="$PARAMETER_SOURCE/ph4.defn"
+export SOURCE_CHEM_FILE="$DOCK_ROOT/parameters/chem.defn"
+
+# Original 1O86 structure and scoring assets.
+export SOURCE_RECEPTOR="$SYSTEM_DIR/1O86.rec.clean.mol2"
+export SOURCE_BOX="$SYSTEM_DIR/box.pdb"
+export REFERENCE_LIGAND="$SYSTEM_DIR/1O86.lig.am1bcc.mol2"
+export ORIGINAL_GRID_PREFIX="$SYSTEM_DIR/1O86.rec"
+
+# MultiGrid generation: 19 selected residues and one remainder.
+export MG_ROOT="$WORK_ROOT/zzz.multigrid"
+export MG_NUMBER_OF_GRIDS=20
+
+export GRID_SPACING=0.3
+export GRID_PARTITION="rn-long-40core"
+export GRID_WALLTIME="2-00:00:00"
+
+# Generated and validated inputs for the clustering benchmark.
+export REFERENCE_INPUTS="$MG_ROOT/inputs"
+export SOURCE_MANIFEST="$MG_ROOT/asset_manifest.json"
+
 export RECEPTOR_FILE="$REFERENCE_INPUTS/receptor.mol2"
 export BOX_FILE="$REFERENCE_INPUTS/box.pdb"
-export GRID_PREFIX="$REFERENCE_INPUTS/grid"
-export GRID_INPUT="$REFERENCE_INPUTS/grid.in"
-export VDW_FILE="$REFERENCE_INPUTS/parameters/vdw_AMBER_parm99.defn"
-export FLEX_FILE="$REFERENCE_INPUTS/parameters/flex.defn"
-export PH4_FILE="$REFERENCE_INPUTS/parameters/ph4.defn"
-export MG_COMPONENTS="$REFERENCE_INPUTS/multigrid_20/components.json"
-export MG_HBMAP="$REFERENCE_INPUTS/multigrid_20/hbond_map.tsv"
-export MG_GRID_DIR="$REFERENCE_INPUTS/multigrid_20/grids"
+export GRID_PREFIX="$MG_ROOT/full/grid"
+export GRID_INPUT="$MG_ROOT/full/grid.in"
 
-export BASELINE="$SI_ROOT/dock6_si_614_mpi/bin/dock6"
-export DOCK_BIN="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev/bin/dock6.mpi"
+export VDW_FILE="$REFERENCE_INPUTS/vdw_AMBER_parm99.defn"
+export FLEX_FILE="$REFERENCE_INPUTS/flex.defn"
+export PH4_FILE="$REFERENCE_INPUTS/ph4.defn"
+
+export MG_COMPONENTS="$MG_ROOT/components.json"
+export MG_HBMAP="$MG_ROOT/hbond_map.tsv"
+export MG_GRID_DIR="$MG_ROOT/grids"
 
 # Slurm requests are centralized here, not duplicated in the job script.
 export JOB_NAME="SMI_Benchmark"
