@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Freeze benchmark inputs, configuration, and all 70 DOCK inputs."""
+"""Freeze inputs for MPI performance and memory benchmarking."""
 
 import hashlib
 import json
@@ -170,6 +170,34 @@ def prepare():
         "similarity_island_retention_mode": "all", "score_molecules": "yes"
     }.items()):
         raise RuntimeError("The benchmark requires Analysis, clustering, scoring, and full retention.")
+    rank_counts = [
+        int(value)
+        for value in c["PERFORMANCE_RANKS"].split()
+    ]
+
+    if (
+        not rank_counts
+        or rank_counts[0] != 1
+        or rank_counts != sorted(set(rank_counts))
+        or max(rank_counts) > cores
+    ):
+        raise RuntimeError("Invalid performance MPI rank sequence.")
+
+    selected = {}
+
+    for value in c["PERFORMANCE_CASES"].split():
+        task_id, index = map(int, value.split(":"))
+
+        if not 1 <= task_id <= 7 or not 1 <= index <= 10:
+            raise RuntimeError(f"Invalid performance case: {value}")
+
+        indexes = selected.setdefault(task_id, [])
+
+        if index - 1 in indexes:
+            raise RuntimeError(f"Duplicate performance case: {value}")
+
+        indexes.append(index - 1)
+
     cases = []
     for task in range(1, 8):
         multi = task == 7
@@ -178,13 +206,17 @@ def prepare():
                 "HMS", "Tanimoto", "Volume_Overlap", "FMS", "FPS"]
         else:
             method, metric, _, metrics = METHODS[task - 1]
-        for index in range(10):
+        for index, rank_count in (
+            (index, rank_count)
+            for index in selected.get(task, [])
+            for rank_count in rank_counts
+        ):
             value = cutoffs[task - 1][index] if not multi else None
             cutoff = ({key: cutoffs[i][index] for i, key in enumerate(
                 ("hms", "tanimoto", "volume_overlap", "fms", "fps"))}
                 if multi else value)
             name = f"configuration_{index+1:02d}" if multi else "cutoff_" + label(value)
-            directory = f"zzz.results/{method}/{name}"
+            directory = f"zzz.results/{method}/{name}/mpi_{rank_count}"
             folder = ROOT / directory
             folder.mkdir(parents=True, exist_ok=True)
             if any((folder / f).exists() for f in
@@ -231,14 +263,17 @@ def prepare():
             (folder / "islands.in").write_text(text)
             cases.append({"task": task, "index": index + 1, "method": method,
                           "cutoff": cutoff, "name": name, "directory": directory,
-                          "metrics": metrics, "input": text})
+                          "metrics": metrics, "input": text, "ranks": rank_count})
 
     source_repo = Path(c["DOCK_BIN"]).parent.parent
     commit = subprocess.run(["git", "-C", str(source_repo), "rev-parse", "HEAD"],
                             capture_output=True, text=True)
     manifest = {
         "source_commit_at_preparation": commit.stdout.strip() if commit.returncode == 0 else None,
-        "system": c["SYSTEM"], "population": population, "ranks": ranks,
+        "system": c["SYSTEM"], "population": population,
+        "rank_counts": rank_counts,
+        "memory_sample_seconds": float(c["MEMORY_SAMPLE_SECONDS"]),
+        "memory_guard_fraction": float(c["MEMORY_GUARD_FRACTION"]),
         "case_timeout": int(c["CASE_TIMEOUT"]), "ligand": ligand,
         "binary": "zzz.executables/dock6.mpi",
         "configuration_sha256": digest(CONFIG),

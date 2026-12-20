@@ -6,11 +6,14 @@ export WORK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export SI_ROOT="/gpfs/projects/rizzo/iamanor/DOCK6_Development/Similarity_Island"
 
 export SYSTEM="1O86"
-export POPULATION=2447319
+export POPULATION=100000
 
 export SYSTEM_DIR="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/001_Systems_Files/004_One_System/1O86"
 
-export LIGAND_FILE="/gpfs/projects/rizzo/iamanor/Collaborations/Pak/13_09_2026_382_Achor_DN/DOCK6-Multi-System-DeNovo/combined/All_DN_Generated.mol2"
+# Extract the first 100,000 records from the frozen large dataset.
+export SOURCE_LIGAND_FILE="/gpfs/scratch/iamanor/Development/Similarity_Island/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6/zzz.inputs/ligands_2447319.mol2"
+export SOURCE_EXPERIMENT_MANIFEST="/gpfs/scratch/iamanor/Development/Similarity_Island/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6/zzz.inputs/experiment.json"
+export LIGAND_FILE="$WORK_ROOT/zzz.inputs/source/ligands_first_100000.mol2"
 
 # Native DOCK executables and parameter files.
 export DOCK_ROOT="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev"
@@ -32,6 +35,7 @@ export ORIGINAL_GRID_PREFIX="$SYSTEM_DIR/1O86.rec"
 
 # MultiGrid generation: 19 selected residues and one remainder.
 export MG_ROOT="$WORK_ROOT/zzz.multigrid"
+export REFERENCE_MG_ROOT="/gpfs/scratch/iamanor/Development/Similarity_Island/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6/zzz.multigrid"
 export MG_NUMBER_OF_GRIDS=20
 
 export GRID_SPACING=0.3
@@ -39,33 +43,43 @@ export GRID_PARTITION="rn-long-40core"
 export GRID_WALLTIME="2-00:00:00"
 
 # Generated and validated inputs for the clustering benchmark.
-export REFERENCE_INPUTS="$MG_ROOT/inputs"
-export SOURCE_MANIFEST="$MG_ROOT/asset_manifest.json"
+export REFERENCE_INPUTS="$REFERENCE_MG_ROOT/inputs"
+export SOURCE_MANIFEST="$REFERENCE_MG_ROOT/asset_manifest.json"
 
 export RECEPTOR_FILE="$REFERENCE_INPUTS/receptor.mol2"
 export BOX_FILE="$REFERENCE_INPUTS/box.pdb"
-export GRID_PREFIX="$MG_ROOT/full/grid"
-export GRID_INPUT="$MG_ROOT/full/grid.in"
+export GRID_PREFIX="$REFERENCE_MG_ROOT/full/grid"
+export GRID_INPUT="$REFERENCE_MG_ROOT/full/grid.in"
 
 export VDW_FILE="$REFERENCE_INPUTS/vdw_AMBER_parm99.defn"
 export FLEX_FILE="$REFERENCE_INPUTS/flex.defn"
 export PH4_FILE="$REFERENCE_INPUTS/ph4.defn"
 
-export MG_COMPONENTS="$MG_ROOT/components.json"
-export MG_HBMAP="$MG_ROOT/hbond_map.tsv"
-export MG_GRID_DIR="$MG_ROOT/grids"
+export MG_COMPONENTS="$REFERENCE_MG_ROOT/components.json"
+export MG_HBMAP="$REFERENCE_MG_ROOT/hbond_map.tsv"
+export MG_GRID_DIR="$REFERENCE_MG_ROOT/grids"
 
 # Slurm requests are centralized here, not duplicated in the job script.
-export JOB_NAME="SMI_Benchmark"
+export JOB_NAME="SMI_MPI_Performance"
 export PARTITION="rn-long-40core"
-export WALLTIME="8-00:00:00"
+export WALLTIME="2-00:00:00"
 export CORES_PER_NODE=40
-export MPI_RANKS=40
-export MAX_NODES=7
-export CASE_TIMEOUT=691200
+export MPI_RANKS=1
+export PERFORMANCE_RANKS="1 2 4 8 16 32 40"
+export MAX_NODES=1
+export CASE_TIMEOUT=86400
 export GCC_MODULE="gcc/13.2.0"
 export MPI_MODULE="mpich/gcc/3.4.2"
 export OMP_NUM_THREADS=1
+
+# Sample memory during execution.
+export MEMORY_SAMPLE_SECONDS=2
+
+# Stop before exhausting the allocated memory.
+export MEMORY_GUARD_FRACTION=0.70
+
+# Selected method tasks and cutoff indices.
+export PERFORMANCE_CASES="1:2 2:10 2:4 3:6 4:5 5:6 6:6 7:5"
 
 # Ten configurations per method, from restrictive to permissive.
 export HMS_CUTOFFS="-5 -3 -2 -1 0 1 3 5 10 20"
