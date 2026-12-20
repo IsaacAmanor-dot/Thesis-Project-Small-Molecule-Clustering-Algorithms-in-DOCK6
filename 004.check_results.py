@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate completed runs and report the state of the 70 calculations."""
+"""Validate clustering results and report rank-specific MPI progress."""
 
 import csv
 import itertools
@@ -119,139 +119,225 @@ def collect(case, manifest):
 
 
 def report():
+    from collections import Counter
+
     manifest = json.loads(MANIFEST.read_text())
+
     jobs = {}
+    scheduler_available = False
+
     try:
         result = subprocess.check_output(
-            ["squeue", "-h", "-r", "-u", os.environ["USER"], "-o", "%i|%T"],
-            text=True, stderr=subprocess.DEVNULL)
-        jobs = dict(line.split("|", 1) for line in result.splitlines())
+            [
+                "squeue", "-h", "-u", os.environ["USER"],
+                "-o", "%i|%T"
+            ],
+            text=True,
+            stderr=subprocess.DEVNULL
+        )
+
+        jobs = dict(
+            line.split("|", 1)
+            for line in result.splitlines()
+            if "|" in line
+        )
+
         scheduler_available = True
+
     except (OSError, KeyError, subprocess.CalledProcessError):
-        scheduler_available = False
+        pass
+
     receipt = ROOT / "zzz.logs/submission.txt"
-    job_id = receipt.read_text().strip().split(";")[0] if receipt.exists() else ""
+
+    job_id = ""
+    requested_method = ""
+    requested_configuration = ""
+    requested_ranks = set()
+
+    if receipt.exists():
+        fields = receipt.read_text().strip().split(";")
+        job_id = fields[0]
+
+        if len(fields) == 4:
+            requested_method = fields[1]
+            requested_configuration = fields[2]
+            requested_ranks = {
+                int(rank) for rank in fields[3].split()
+            }
+
     rows = []
+
     for case in manifest["cases"]:
         folder = ROOT / case["directory"]
         file = folder / "statistics.json"
+
         data = json.loads(file.read_text()) if file.exists() else {}
-        array_id = f"{job_id}_{case['task']}"
-        state = jobs.get(array_id)
+
+        ranks = case["ranks"]
         status = data.get("status")
+
+        scheduled = (
+            case["method"] == requested_method
+            and case["name"] == requested_configuration
+            and ranks in requested_ranks
+            and job_id in jobs
+        )
+
+        run_job = str(data.get("job_id") or "")
+
+        if not run_job and scheduled:
+            run_job = job_id
+
+        state = jobs.get(run_job, "")
+
         if status == "completed":
-            if not all((folder / f).is_file() for f in
-                       ["islands.in", "islands.out", "islands_clustered.mol2", "execution.log"]):
+            required = (
+                "islands.in",
+                "islands.out",
+                "islands_clustered.mol2",
+                "execution.log",
+                "memory_usage.csv",
+            )
+
+            if not all(
+                (folder / filename).is_file()
+                for filename in required
+            ):
                 status = "missing"
+
+            elif ranks > 1 and data.get("scientific_identity") != "PASS":
+                status = "invalid"
+
         elif status == "running":
-            run_id = f"{data.get('array_job_id')}_{case['task']}"
-            if scheduler_available and run_id not in jobs:
+            if scheduler_available and run_job not in jobs:
                 status = "incomplete"
+
         elif status != "failed":
-            status = ("missing" if not (folder / "islands.in").is_file()
-                      else "pending" if state else "ready")
-        rows.append({"method": case["method"], "configuration": case["name"],
-                     "status": status, "array_task": array_id if job_id else "",
-                     "slurm_state": state or "",
-                     "error": data.get("error", "")})
+            if not (folder / "islands.in").is_file():
+                status = "missing"
+            elif any(
+                (folder / filename).exists()
+                for filename in (
+                    "islands.out",
+                    "execution.log",
+                    "islands_clustered.mol2",
+                    "memory_usage.csv",
+                )
+            ):
+                status = "incomplete"
+            elif scheduled:
+                status = "pending"
+            else:
+                status = "ready"
+
+        rows.append({
+            "method": case["method"],
+            "configuration": case["name"],
+            "mpi_ranks": ranks,
+            "status": status,
+            "job_id": run_job,
+            "slurm_state": state,
+            "elapsed_seconds": data.get("elapsed_seconds"),
+            "scientific_identity": data.get("scientific_identity", ""),
+            "error": data.get("error", ""),
+        })
+
     destination = ROOT / "zzz.analysis/calculation_status.csv"
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with destination.open("w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0]))
-        w.writeheader()
-        w.writerows(rows)
-    from collections import Counter
+
+    if not rows:
+        raise RuntimeError("Experiment contains no prepared calculations.")
+
+    with destination.open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=list(rows[0])
+        )
+
+        writer.writeheader()
+        writer.writerows(rows)
 
     states = (
         "completed", "running", "pending", "ready",
-        "failed", "incomplete", "missing"
+        "failed", "incomplete", "missing", "invalid"
     )
 
     labels = (
         "Done", "Running", "Waiting", "Ready",
-        "Failed", "Incomplete", "Missing"
+        "Failed", "Incomplete", "Missing", "Invalid"
     )
 
     header = (
-        f"{'Clustering Method':<26}"
-        + "".join(f"{label:>12}" for label in labels)
+        f"{'Method':<27}"
+        + "".join(f"{label:>11}" for label in labels)
         + f"{'Progress':>12}"
     )
 
-    separator = "-" * len(header)
-
     print()
-    print("SIMILARITY ISLAND MPI BENCHMARK")
-    print(f"Molecular population : {manifest['population']:,}")
-    print(f"MPI ranks            : {manifest['ranks']}")
-    print(f"Total calculations   : {len(rows)}")
-    print(f"Slurm array job      : {job_id or 'Not submitted'}")
+    print("SIMILARITY ISLAND MPI PERFORMANCE BENCHMARK")
+    print(f"Population     : {manifest['population']:,}")
+    print(f"MPI rank counts: {manifest['rank_counts']}")
+    print(f"Calculations   : {len(rows)}")
+    print(f"Last Slurm job : {job_id or 'Not submitted'}")
+    print(f"Scheduler query: {'Available' if scheduler_available else 'Unavailable'}")
     print(header)
-    print(separator)
+    print("-" * len(header))
 
     def print_row(name, selected):
         counts = Counter(row["status"] for row in selected)
         progress = 100 * counts["completed"] / len(selected)
 
         print(
-            f"{name:<26}"
-            + "".join(f"{counts[state]:>12}" for state in states)
+            f"{name:<27}"
+            + "".join(f"{counts[state]:>11}" for state in states)
             + f"{progress:>11.1f}%"
         )
 
     for method in dict.fromkeys(row["method"] for row in rows):
-        selected = [row for row in rows if row["method"] == method]
-        print_row(method, selected)
+        print_row(
+            method,
+            [row for row in rows if row["method"] == method]
+        )
 
-    print(separator)
+    print("-" * len(header))
     print_row("TOTAL", rows)
 
-    completed = sum(row["status"] == "completed" for row in rows)
-    progress = completed / len(rows)
-
-    width = 50
-    filled = int(width * progress)
-    bar = "#" * filled + "-" * (width - filled)
-
     print()
-    print(f"Overall progress: [{bar}] {100 * progress:.1f}%")
-    print(f"Completed: {completed}/{len(rows)} calculations")
+    print("RANK-SPECIFIC PROGRESS")
 
-    # Identify the active cutoff for each running method.
-    active = [row for row in rows if row["status"] == "running"]
+    groups = {}
 
-    if active:
-        print()
-        print("CURRENTLY RUNNING")
-        print("-" * 72)
-        print(f"{'Method':<26}{'Configuration':<26}{'Array task':<20}")
-        print("-" * 72)
+    for row in rows:
+        key = (row["method"], row["configuration"])
+        groups.setdefault(key, []).append(row)
 
-        for row in active:
+    for (method, configuration), selected in groups.items():
+        print(f"\n{method} / {configuration}")
+
+        for row in sorted(
+            selected,
+            key=lambda item: item["mpi_ranks"]
+        ):
+            duration = row["elapsed_seconds"]
+            elapsed = f"{duration:.2f} s" if duration is not None else ""
+
             print(
-                f"{row['method']:<26}"
-                f"{row['configuration']:<26}"
-                f"{row['array_task']:<20}"
+                f"  MPI {row['mpi_ranks']:>2}: "
+                f"{row['status']:<12} "
+                f"{elapsed:<14} "
+                f"{row['scientific_identity']}"
             )
 
-    # Report calculations that require attention.
-    problems = [
-        row for row in rows
-        if row["status"] in ("failed", "incomplete", "missing")
-    ]
+            if row["error"]:
+                print(f"    {row['error']}")
 
-    if problems:
-        print()
-        print("CALCULATIONS REQUIRING ATTENTION")
-        print("-" * 72)
-
-        for row in problems:
-            print(
-                f"{row['method']}/{row['configuration']}: "
-                f"{row['status']} -- {row['error']}"
-            )
+    completed = sum(
+        row["status"] == "completed"
+        for row in rows
+    )
 
     print()
+    print(f"Completed: {completed}/{len(rows)}")
     print(f"Status report: {destination}")
 
     return rows

@@ -1,150 +1,441 @@
 #!/usr/bin/env python3
-"""Summarize completed MPI calculations and generate cutoff-dependent figures."""
+"""Analyze MPI scaling, memory, workload and clustering identity."""
 
 import csv
 import json
 from pathlib import Path
 import runpy
 
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
-
 ROOT = Path(__file__).resolve().parent
 ANALYSIS = ROOT / "zzz.analysis"
-MANIFEST = json.loads((ROOT / "zzz.inputs/experiment.json").read_text())
+
+MANIFEST = json.loads(
+    (ROOT / "zzz.inputs/experiment.json").read_text()
+)
+
+GIB = 1024 ** 3
 
 
 def write_csv(name, columns, rows):
-    with (ANALYSIS / name).open("w", newline="") as stream:
-        writer = csv.DictWriter(stream, fieldnames=columns)
+    destination = ANALYSIS / name
+
+    with destination.open("w", newline="") as handle:
+        writer = csv.DictWriter(
+            handle,
+            fieldnames=columns
+        )
+
         writer.writeheader()
         writer.writerows(rows)
+
+    print(f"CSV: {destination}")
 
 
 def main():
     ANALYSIS.mkdir(parents=True, exist_ok=True)
-    runpy.run_path(str(ROOT / "004.check_results.py"))["report"]()
-    cluster, runtime, workload = [], [], []
+
+    status_rows = runpy.run_path(
+        str(ROOT / "004.check_results.py")
+    )["report"]()
+
+    completed = {
+        (
+            row["method"],
+            row["configuration"],
+            row["mpi_ranks"]
+        )
+        for row in status_rows
+        if row["status"] == "completed"
+    }
+
+    shared = [
+        "method", "configuration", "cutoff",
+        "population", "mpi_ranks"
+    ]
+
+    cluster_keys = [
+        "total_islands",
+        "mean_island_size",
+        "largest_island",
+        "singletons",
+        "singleton_fraction",
+        "similarity_calculations",
+    ]
+
+    score_metrics = [
+        "HMS", "Tanimoto", "Volume_Overlap", "FMS", "FPS"
+    ]
+
+    score_columns = [
+        f"{metric}_{statistic}"
+        for metric in score_metrics
+        for statistic in ("count", "mean", "median")
+    ]
+
+    performance_columns = shared + [
+        "elapsed_seconds",
+        "molecules_per_second",
+        "speedup",
+        "parallel_efficiency_percent",
+        "peak_cgroup_memory_GiB",
+        "initial_cgroup_memory_GiB",
+        "peak_rank_rss_sum_GiB",
+        "peak_individual_rank_rss_GiB",
+        "memory_budget_GiB",
+        "memory_threshold_GiB",
+        "max_active_mpi_ranks",
+        "workload_max_to_mean",
+        "scientific_identity",
+        "strict_mol2_identity",
+        "same_cpu_as_mpi1",
+        "same_node_as_mpi1",
+        "node",
+        "cpu_model",
+        "job_id",
+    ]
+
+    cluster = []
+    performance = []
+    workloads = []
     groups = {}
-    keys = ["total_islands", "mean_island_size", "largest_island",
-            "singletons", "singleton_fraction", "similarity_calculations"]
-    scores = ["HMS", "Tanimoto", "Volume_Overlap", "FMS", "FPS"]
-    shared = ["method", "configuration", "cutoff", "population", "mpi_ranks"]
+
+    # Group only validated, completed calculations.
     for case in MANIFEST["cases"]:
-        path = ROOT / case["directory"] / "statistics.json"
-        if not path.is_file():
-            continue
-        data = json.loads(path.read_text())
-        if data["status"] != "completed":
-            continue
-        info = {k: data[k] for k in shared}
-        info["cutoff"] = json.dumps(data["cutoff"]) if isinstance(data["cutoff"], dict) else data["cutoff"]
-        row = {**info, **{k: data[k] for k in keys}}
-        for score in scores:
-            for statistic in ("count", "mean", "median"):
-                row[f"{score}_{statistic}"] = data["member_scores"].get(score, {}).get(statistic)
-        cluster.append(row)
-        runtime.append({**info, "elapsed_seconds": data["elapsed_seconds"],
-                        "molecules_per_second": data["population"] / data["elapsed_seconds"],
-                        "node": data["node"], "cpu_model": data.get("cpu_model", ""), "array_job_id": data["array_job_id"]})
-        total = sum(data["rank_workload"].values())
-        for rank, count in data["rank_workload"].items():
-            workload.append({**info, "rank": rank, "candidate_evaluations": count,
-                             "work_fraction": count / total if total else None})
-        groups.setdefault(data["method"], []).append((case, data))
+        key = (
+            case["method"], case["name"], case["ranks"]
+        )
 
-    write_csv("clustering_statistics.csv", shared + keys +
-              [f"{m}_{s}" for m in scores for s in ("count", "mean", "median")], cluster)
-    write_csv("runtime_statistics.csv", shared + ["elapsed_seconds", "molecules_per_second",
-              "node", "cpu_model", "array_job_id"], runtime)
-    write_csv("mpi_workload_statistics.csv", shared +
-              ["rank", "candidate_evaluations", "work_fraction"], workload)
+        if key not in completed:
+            continue
 
-    if not cluster:
-        print("No completed calculations to plot.")
+        data = json.loads(
+            (
+                ROOT / case["directory"] / "statistics.json"
+            ).read_text()
+        )
+
+        groups.setdefault(key[:2], []).append(data)
+
+    plot_groups = {}
+
+    for key, calculations in groups.items():
+        calculations.sort(key=lambda data: data["mpi_ranks"])
+
+        baseline = next(
+            (
+                data for data in calculations
+                if data["mpi_ranks"] == 1
+            ),
+            None
+        )
+
+        plot_groups[key] = []
+
+        for data in calculations:
+            info = {name: data[name] for name in shared}
+
+            if isinstance(info["cutoff"], dict):
+                info["cutoff"] = json.dumps(info["cutoff"])
+
+            ranks = data["mpi_ranks"]
+            elapsed = data["elapsed_seconds"]
+
+            same_cpu = bool(
+                baseline
+                and baseline.get("cpu_model")
+                and baseline["cpu_model"] != "unknown"
+                and baseline["cpu_model"] == data.get("cpu_model")
+            )
+
+            same_node = bool(
+                baseline
+                and baseline.get("node") == data.get("node")
+            )
+
+            identity = data.get("scientific_identity", "")
+
+            comparable = (
+                baseline is not None
+                and baseline["elapsed_seconds"] > 0
+                and elapsed > 0
+                and (
+                    ranks == 1
+                    or (same_cpu and identity == "PASS")
+                )
+            )
+
+            speedup = (
+                baseline["elapsed_seconds"] / elapsed
+                if comparable else None
+            )
+
+            efficiency = (
+                100 * speedup / ranks
+                if speedup is not None else None
+            )
+
+            workload = data.get("rank_workload", {})
+            total_work = sum(workload.values())
+
+            imbalance = (
+                max(workload.values()) / (total_work / ranks)
+                if workload and total_work > 0 else None
+            )
+
+            def gib(field):
+                value = data.get(field)
+                return value / GIB if value is not None else None
+
+            row = {
+                **info,
+                "elapsed_seconds": elapsed,
+                "molecules_per_second": (
+                    data["population"] / elapsed
+                    if elapsed > 0 else None
+                ),
+                "speedup": speedup,
+                "parallel_efficiency_percent": efficiency,
+                "peak_cgroup_memory_GiB":
+                    gib("peak_cgroup_memory_bytes"),
+                "initial_cgroup_memory_GiB":
+                    gib("initial_cgroup_memory_bytes"),
+                "peak_rank_rss_sum_GiB":
+                    gib("peak_rank_rss_sum_bytes"),
+                "peak_individual_rank_rss_GiB":
+                    gib("peak_individual_rank_rss_bytes"),
+                "memory_budget_GiB":
+                    gib("memory_budget_bytes"),
+                "memory_threshold_GiB":
+                    gib("memory_threshold_bytes"),
+                "max_active_mpi_ranks":
+                    data.get("max_active_mpi_ranks"),
+                "workload_max_to_mean": imbalance,
+                "scientific_identity": identity,
+                "strict_mol2_identity":
+                    data.get("strict_mol2_identity"),
+                "same_cpu_as_mpi1": same_cpu,
+                "same_node_as_mpi1": same_node,
+                "node": data.get("node"),
+                "cpu_model": data.get("cpu_model"),
+                "job_id": data.get("job_id"),
+            }
+
+            performance.append(row)
+            plot_groups[key].append((row, workload))
+
+            clustering = {
+                **info,
+                **{name: data[name] for name in cluster_keys},
+            }
+
+            for metric in score_metrics:
+                for statistic in ("count", "mean", "median"):
+                    clustering[f"{metric}_{statistic}"] = (
+                        data["member_scores"]
+                        .get(metric, {})
+                        .get(statistic)
+                    )
+
+            cluster.append(clustering)
+
+            for rank, count in sorted(
+                workload.items(),
+                key=lambda item: int(item[0])
+            ):
+                workloads.append({
+                    **info,
+                    "rank": int(rank),
+                    "candidate_evaluations": count,
+                    "work_fraction": (
+                        count / total_work if total_work else None
+                    ),
+                })
+
+    write_csv(
+        "clustering_statistics.csv",
+        shared + cluster_keys + score_columns,
+        cluster
+    )
+
+    write_csv(
+        "runtime_statistics.csv",
+        performance_columns,
+        performance
+    )
+
+    write_csv(
+        "mpi_workload_statistics.csv",
+        shared + [
+            "rank", "candidate_evaluations", "work_fraction"
+        ],
+        workloads
+    )
+
+    if not performance:
+        print("No completed calculations to analyze.")
         return
 
-    figures = ANALYSIS / "figures"
-    comparison = figures / "comparison"
-    comparison.mkdir(parents=True, exist_ok=True)
-    overview, axes = plt.subplots(3, 3, figsize=(14, 10), constrained_layout=True)
-    for ax in axes.flat:
-        ax.set_visible(False)
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
 
-    for j, method in enumerate(dict.fromkeys(c["method"] for c in MANIFEST["cases"])):
-        directory = figures / method
+    figures = ANALYSIS / "figures" / "mpi_scaling"
+
+    def values(rows, field):
+        return [
+            row[field] if row[field] is not None else float("nan")
+            for row in rows
+        ]
+
+    for (method, configuration), pairs in plot_groups.items():
+        directory = figures / method / configuration
         directory.mkdir(parents=True, exist_ok=True)
-        pairs = groups.get(method, [])
-        if not pairs:
-            continue
-        multi = method == "Multi_Descriptor_Islands"
-        x = [case["index"] if multi else float(case["cutoff"]) for case, _ in pairs]
-        rows = [d for _, d in pairs]
-        xlabel = "Cutoff configuration" if multi else "Similarity cutoff"
 
-        def draw(ax, key, title, ylabel):
-            ax.plot(x, [r[key] for r in rows], "o-", color="#2166ac")
-            ax.set(title=title, xlabel=xlabel, ylabel=ylabel)
-            ax.set_xticks(x)
-            if multi:
-                ax.set_xticklabels([f"C{int(v)}" for v in x])
-            ax.grid(alpha=.2)
+        rows = [row for row, _ in pairs]
+        ranks = [row["mpi_ranks"] for row in rows]
 
-        fig, ps = plt.subplots(2, 3, figsize=(13, 7), constrained_layout=True)
-        fig.suptitle(f"{method.replace('_', ' ')} | N = {MANIFEST['population']:,} | {MANIFEST['ranks']} MPI ranks")
-        for ax, (key, title, ylabel) in zip(ps.flat, [
+        fig, axes = plt.subplots(
+            2, 3,
+            figsize=(15, 8),
+            constrained_layout=True
+        )
+
+        fig.suptitle(
+            f"{method} | {configuration} | "
+            f"N = {MANIFEST['population']:,}"
+        )
+
+        panels = [
             ("elapsed_seconds", "Runtime", "Seconds"),
-            ("mean_island_size", "Mean island size", "Molecules / island"),
-            ("singletons", "Singleton islands", "Count"),
-            ("total_islands", "Total islands", "Count"),
-            ("largest_island", "Largest island", "Molecules"),
-            ("similarity_calculations", "Similarity evaluations", "Count"),
-        ]):
-            draw(ax, key, title, ylabel)
-        fig.savefig(directory / "clustering_performance.png", dpi=200)
+            ("speedup", "MPI speedup", "Speedup"),
+            (
+                "parallel_efficiency_percent",
+                "Parallel efficiency", "Efficiency (%)"
+            ),
+            (
+                "peak_cgroup_memory_GiB",
+                "Peak job memory", "GiB"
+            ),
+            (
+                "peak_rank_rss_sum_GiB",
+                "Peak summed rank RSS", "GiB"
+            ),
+            (
+                "workload_max_to_mean",
+                "MPI load imbalance", "Maximum / mean"
+            ),
+        ]
+
+        for ax, (field, title, ylabel) in zip(axes.flat, panels):
+            ax.plot(
+                ranks,
+                values(rows, field),
+                "o-",
+                color="#2166ac",
+                label="Measured"
+            )
+
+            ax.set(
+                title=title,
+                xlabel="MPI ranks",
+                ylabel=ylabel
+            )
+
+            ax.set_xticks(ranks)
+            ax.grid(alpha=0.25)
+
+            if field == "speedup":
+                ax.plot(
+                    ranks, ranks,
+                    "--",
+                    color="gray",
+                    label="Ideal"
+                )
+                ax.legend()
+
+            if field == "parallel_efficiency_percent":
+                ax.axhline(
+                    100,
+                    linestyle=":",
+                    color="gray"
+                )
+
+            if field == "workload_max_to_mean":
+                ax.axhline(
+                    1,
+                    linestyle=":",
+                    color="gray"
+                )
+
+            if field == "peak_cgroup_memory_GiB":
+                ax.plot(
+                    ranks,
+                    values(rows, "memory_threshold_GiB"),
+                    "--",
+                    color="red",
+                    label="Memory guard"
+                )
+                ax.legend()
+
+        destination = directory / "mpi_scaling.png"
+        fig.savefig(destination, dpi=200)
         plt.close(fig)
 
-        metrics = pairs[0][0]["metrics"]
-        fig, ps = plt.subplots(len(metrics), 1, figsize=(8, 3.2 * len(metrics)),
-                               squeeze=False, constrained_layout=True)
-        fig.suptitle(f"Head–member scores | N = {MANIFEST['population']:,}")
-        for ax, metric in zip(ps.flat, metrics):
-            for stat, marker in [("mean", "o"), ("median", "s")]:
-                ax.plot(x, [r["member_scores"][metric][stat] if
-                            r["member_scores"][metric][stat] is not None else float("nan")
-                            for r in rows], marker=marker, label=stat.title())
-            ax.set(title=metric, xlabel=xlabel, ylabel="Score")
-            ax.set_xticks(x)
+        print(f"Figure: {destination}")
+
+        # Show the workload distribution for each MPI configuration.
+        for row, workload in pairs:
+            total = sum(workload.values())
+
+            if not workload or not total:
+                continue
+
+            count_ranks = row["mpi_ranks"]
+
+            work = sorted(
+                (int(rank), count)
+                for rank, count in workload.items()
+            )
+
+            fig, ax = plt.subplots(
+                figsize=(9, 5),
+                constrained_layout=True
+            )
+
+            ax.bar(
+                [rank for rank, _ in work],
+                [100 * count / total for _, count in work],
+                color="#2166ac"
+            )
+
+            ax.axhline(
+                100 / count_ranks,
+                color="black",
+                linestyle="--",
+                label="Equal candidate workload"
+            )
+
+            ax.set(
+                title=f"{method} | {configuration} | MPI {count_ranks}",
+                xlabel="MPI rank",
+                ylabel="Candidate evaluations (%)"
+            )
+
             ax.legend()
-            ax.grid(alpha=.2)
-        fig.savefig(directory / "head_member_scores.png", dpi=200)
-        plt.close(fig)
+            ax.grid(axis="y", alpha=0.25)
 
-        if any(r["rank_workload"] for r in rows):
-            fig, ax = plt.subplots(figsize=(9, 5), constrained_layout=True)
-            for case, r in pairs:
-                work = sorted((int(k), v) for k, v in r["rank_workload"].items())
-                if work:
-                    total = sum(v for _, v in work)
-                    if total:
-                        ax.plot([k for k, _ in work], [100 * v / total for _, v in work],
-                                ".-", label=case["name"])
-            ax.axhline(100 / MANIFEST["ranks"], color="black", linestyle=":", label="Equal count")
-            ax.set(title=f"MPI workload | N = {MANIFEST['population']:,}",
-                   xlabel="MPI rank", ylabel="Candidate evaluations (%)")
-            ax.legend(fontsize=8, ncol=2)
-            fig.savefig(directory / "mpi_workload.png", dpi=200)
+            fig.savefig(
+                directory / f"workload_mpi_{count_ranks}.png",
+                dpi=200
+            )
+
             plt.close(fig)
 
-        ax = axes.flat[j]
-        ax.set_visible(True)
-        draw(ax, "elapsed_seconds", method.replace("_", " "), "Seconds")
-
-    overview.suptitle(f"Runtime by method | N = {MANIFEST['population']:,} | {MANIFEST['ranks']} MPI ranks")
-    overview.savefig(comparison / "runtime_by_method.png", dpi=200)
-    plt.close(overview)
-    print(f"Analyzed {len(cluster)}/{len(MANIFEST['cases'])} calculations.")
+    print()
+    print(
+        f"Analyzed {len(performance)}/"
+        f"{len(MANIFEST['cases'])} calculations."
+    )
 
 
 if __name__ == "__main__":

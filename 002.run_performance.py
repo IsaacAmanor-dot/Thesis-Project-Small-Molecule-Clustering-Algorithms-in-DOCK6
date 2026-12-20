@@ -557,6 +557,49 @@ def main():
 
     if args.plan:
         for case in cases:
+            data = read_statistics(case)
+            folder = ROOT / case["directory"]
+
+            if data.get("status") == "completed":
+                required = (
+                    "islands.in",
+                    "islands.out",
+                    "islands_clustered.mol2",
+                    "execution.log",
+                    "memory_usage.csv",
+                )
+
+                if not all(
+                    (folder / filename).is_file()
+                    for filename in required
+                ):
+                    raise RuntimeError(
+                        f"Completed calculation has missing outputs: {folder}"
+                    )
+
+                continue
+
+            if statistics_file(case).exists():
+                raise RuntimeError(
+                    f"Previous incomplete calculation: {folder}"
+                )
+
+            for filename in (
+                "islands.out",
+                "islands_clustered.mol2",
+                "execution.log",
+                "memory_usage.csv",
+            ):
+                if (folder / filename).exists():
+                    raise RuntimeError(
+                        f"Existing output: {folder / filename}"
+                    )
+
+            if (folder / "islands.in").read_text() != case["input"]:
+                raise RuntimeError(
+                    f"Prepared DOCK input changed: {folder}"
+                )
+
             print(case["directory"])
 
         return
