@@ -158,3 +158,18 @@ Generated data, executables, logs and results are excluded from Git.
 FMS and multi-descriptor scientific results remain preliminary
 pending independent validation of the previously identified FMS
 self-comparison defect.
+
+## Memory-optimized MPI benchmark
+
+This branch reuses the original frozen 100,000-molecule inputs and
+runs the regression-validated memory-optimized DOCK6 executable.
+
+Exclusive clustering time equals inclusive clustering time minus
+root island callback time. Rescoring is nested within the callbacks
+and is not subtracted a second time.
+
+The original single-rank annotation digest and similarity calculation
+count are used for independent cross-version scientific validation.
+Original strict MOL2 identity is recorded separately.
+
+Existing sequential rank execution and memory safety guards are retained.

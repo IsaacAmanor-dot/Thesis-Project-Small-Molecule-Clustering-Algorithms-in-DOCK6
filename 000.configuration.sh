@@ -13,10 +13,10 @@ export SYSTEM_DIR="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/001_Sy
 # Extract the first 100,000 records from the frozen large dataset.
 export SOURCE_LIGAND_FILE="/gpfs/scratch/iamanor/Development/Similarity_Island/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6/zzz.inputs/ligands_2447319.mol2"
 export SOURCE_EXPERIMENT_MANIFEST="/gpfs/scratch/iamanor/Development/Similarity_Island/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6/zzz.inputs/experiment.json"
-export LIGAND_FILE="$WORK_ROOT/zzz.inputs/source/ligands_first_100000.mol2"
+export LIGAND_FILE="$WORK_ROOT/zzz.inputs/ligands_100000.mol2"
 
 # Native DOCK executables and parameter files.
-export DOCK_ROOT="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev"
+export DOCK_ROOT="$SI_ROOT/003_SMI_MPI_Optimization/dock6_dev"
 export DOCK_BIN="$DOCK_ROOT/bin/dock6.mpi"
 export BASELINE="$SI_ROOT/dock6_si_614_mpi/bin/dock6"
 
@@ -60,7 +60,7 @@ export MG_HBMAP="$REFERENCE_MG_ROOT/hbond_map.tsv"
 export MG_GRID_DIR="$REFERENCE_MG_ROOT/grids"
 
 # Slurm requests are centralized here, not duplicated in the job script.
-export JOB_NAME="SMI_MPI_Performance"
+export JOB_NAME="SMI_MPI_Optimized"
 export PARTITION="rn-long-40core"
 export WALLTIME="2-00:00:00"
 export CORES_PER_NODE=40
@@ -79,7 +79,7 @@ export MEMORY_SAMPLE_SECONDS=2
 export MEMORY_GUARD_FRACTION=0.70
 
 # Selected method tasks and cutoff indices.
-export PERFORMANCE_CASES="1:2 2:10 2:4 3:6 4:5 5:6 6:6 7:5"
+export PERFORMANCE_CASES="2:10 2:4 6:6"
 
 # Ten configurations per method, from restrictive to permissive.
 export HMS_CUTOFFS="-5 -3 -2 -1 0 1 3 5 10 20"

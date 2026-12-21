@@ -35,6 +35,87 @@ def mol2_records(path):
                 fields = {}
 
 
+
+def collect_phase_timing(log, console, ranks):
+    number = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+
+    labels = {
+        "input preparation": "input_preparation_seconds",
+        "root clustering copy": "root_clustering_copy_seconds",
+        "clustering inclusive": "clustering_inclusive_seconds",
+        "root island callbacks": "root_island_callbacks_seconds",
+        "root rescoring": "root_rescoring_seconds",
+        "root final output": "root_final_output_seconds",
+    }
+
+    data = {}
+
+    for label, value in re.findall(
+        rf"^[ \t]*SMI timing ([^:\n]+):[ \t]*({number}) seconds[ \t]*$",
+        log, re.MULTILINE
+    ):
+        if label not in labels or labels[label] in data:
+            raise RuntimeError(f"Unexpected or duplicate timing: {label}")
+
+        data[labels[label]] = float(value)
+
+    if set(data) != set(labels.values()) or not all(
+        math.isfinite(v) and v >= 0 for v in data.values()
+    ):
+        raise RuntimeError("Missing or invalid root phase timing.")
+
+    inclusive = data["clustering_inclusive_seconds"]
+    callbacks = data["root_island_callbacks_seconds"]
+
+    if (
+        callbacks > inclusive + 1e-5
+        or data["root_rescoring_seconds"] > callbacks + 1e-5
+    ):
+        raise RuntimeError("Inconsistent nested phase timings.")
+
+    data["clustering_exclusive_seconds"] = max(
+        0.0, inclusive - callbacks
+    )
+
+    pattern = (
+        rf"^[ \t]*SMI MPI timing rank (\d+): evaluate=({number}) "
+        rf"exchange=({number}) head_reload=({number}) seconds[ \t]*$"
+    )
+
+    matches = re.findall(pattern, log, re.MULTILINE)
+
+    if not matches:
+        matches = re.findall(pattern, console, re.MULTILINE)
+
+    rank_timing = {
+        int(rank): dict(zip(
+            ("evaluate_seconds", "exchange_seconds", "head_reload_seconds"),
+            map(float, values)
+        ))
+        for rank, *values in matches
+    }
+
+    if (matches or ranks > 1) and (
+        len(matches) != ranks
+        or set(rank_timing) != set(range(ranks))
+        or any(
+            not math.isfinite(v) or v < 0
+            for row in rank_timing.values() for v in row.values()
+        )
+    ):
+        raise RuntimeError("Incomplete or invalid MPI timing diagnostics.")
+
+    data["rank_timing"] = rank_timing
+
+    for metric in ("evaluate", "exchange", "head_reload"):
+        data[f"mpi_{metric}_max_seconds"] = max(
+            (row[f"{metric}_seconds"] for row in rank_timing.values()),
+            default=None
+        )
+
+    return data
+
+
 def collect(case, manifest):
     directory = ROOT / case["directory"]
     log = (directory / "islands.out").read_text()
@@ -115,6 +196,7 @@ def collect(case, manifest):
             "median": statistics.median(values) if values else None,
         } for metric, values in member_scores.items()},
         "rank_workload": workload,
+        **collect_phase_timing(log, console, manifest["ranks"]),
     }
 
 

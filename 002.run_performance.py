@@ -502,6 +502,27 @@ def run_case(case, all_cases, cg, budget):
             if result["scientific_identity"] != "PASS":
                 raise RuntimeError("Serial/MPI scientific identity failed.")
 
+
+        key = f"{case['method']}/{case['name']}"
+        original = MANIFEST["original_references"][key]
+
+        result["original_scientific_identity"] = (
+            "PASS"
+            if (
+                result["annotation_sha256"] == original["annotation_sha256"]
+                and result["similarity_calculations"]
+                == original["similarity_calculations"]
+            )
+            else "FAIL"
+        )
+
+        result["original_strict_mol2_identity"] = (
+            result["output_sha256"] == original["output_sha256"]
+        )
+
+        if result["original_scientific_identity"] != "PASS":
+            raise RuntimeError("Original/optimized scientific identity failed.")
+
         result["status"] = "completed"
 
     except BaseException as error:

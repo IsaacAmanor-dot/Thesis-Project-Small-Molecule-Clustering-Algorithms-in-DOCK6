@@ -72,8 +72,25 @@ def main():
         for statistic in ("count", "mean", "median")
     ]
 
-    performance_columns = shared + [
+    timing_columns = [
+        "input_preparation_seconds",
+        "root_clustering_copy_seconds",
+        "clustering_inclusive_seconds",
+        "clustering_exclusive_seconds",
+        "root_island_callbacks_seconds",
+        "root_rescoring_seconds",
+        "root_final_output_seconds",
+        "mpi_evaluate_max_seconds",
+        "mpi_exchange_max_seconds",
+        "mpi_head_reload_max_seconds",
+    ]
+
+    performance_columns = shared + timing_columns + [
         "elapsed_seconds",
+        "clustering_exclusive_speedup",
+        "clustering_exclusive_efficiency_percent",
+        "original_scientific_identity",
+        "original_strict_mol2_identity",
         "molecules_per_second",
         "speedup",
         "parallel_efficiency_percent",
@@ -186,9 +203,29 @@ def main():
                 value = data.get(field)
                 return value / GIB if value is not None else None
 
+            exclusive = data.get("clustering_exclusive_seconds")
+            base_exclusive = (
+                baseline.get("clustering_exclusive_seconds")
+                if baseline else None
+            )
+            exclusive_speedup = (
+                base_exclusive / exclusive
+                if comparable and exclusive and base_exclusive else None
+            )
+
             row = {
                 **info,
+                **{field: data.get(field) for field in timing_columns},
                 "elapsed_seconds": elapsed,
+                "clustering_exclusive_speedup": exclusive_speedup,
+                "clustering_exclusive_efficiency_percent": (
+                    100 * exclusive_speedup / ranks
+                    if exclusive_speedup is not None else None
+                ),
+                "original_scientific_identity":
+                    data.get("original_scientific_identity"),
+                "original_strict_mol2_identity":
+                    data.get("original_strict_mol2_identity"),
                 "molecules_per_second": (
                     data["population"] / elapsed
                     if elapsed > 0 else None
@@ -382,6 +419,41 @@ def main():
         plt.close(fig)
 
         print(f"Figure: {destination}")
+
+
+        # Separate clustering scalability from end-to-end execution.
+        fig, axes = plt.subplots(
+            1, 2, figsize=(12, 5), constrained_layout=True
+        )
+
+        for field, label in (
+            ("elapsed_seconds", "End-to-end"),
+            ("clustering_inclusive_seconds", "Clustering inclusive"),
+            ("clustering_exclusive_seconds", "Clustering exclusive"),
+        ):
+            axes[0].plot(ranks, values(rows, field), "o-", label=label)
+
+        axes[0].set(title="Runtime decomposition",
+                    xlabel="MPI ranks", ylabel="Seconds")
+        axes[0].legend()
+
+        for field, label in (
+            ("speedup", "End-to-end"),
+            ("clustering_exclusive_speedup", "Clustering exclusive"),
+        ):
+            axes[1].plot(ranks, values(rows, field), "o-", label=label)
+
+        axes[1].plot(ranks, ranks, "--", color="gray", label="Ideal")
+        axes[1].set(title="Runtime speedup",
+                    xlabel="MPI ranks", ylabel="Speedup")
+        axes[1].legend()
+
+        for ax in axes:
+            ax.set_xticks(ranks)
+            ax.grid(alpha=0.25)
+
+        fig.savefig(directory / "clustering_runtime.png", dpi=200)
+        plt.close(fig)
 
         # Show the workload distribution for each MPI configuration.
         for row, workload in pairs:
