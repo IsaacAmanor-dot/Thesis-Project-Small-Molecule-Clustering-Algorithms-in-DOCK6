@@ -14,8 +14,8 @@ hash -r
 export MPI_HOME="$(dirname "$(dirname "$(command -v mpicxx)")")"
 export MPLBACKEND=Agg
 
-# Prevent overlapping jobs for the same method.
-exec 9>"$LOG_ROOT/method_${SLURM_ARRAY_TASK_ID}.lock"
+# Prevent overlapping jobs for the same calculation.
+exec 9>"$LOG_ROOT/case_${SLURM_ARRAY_TASK_ID}.lock"
 flock -n 9
 
 python3 -u - "$SLURM_ARRAY_TASK_ID" <<'PY'
@@ -43,7 +43,7 @@ if ranks > min(int(os.environ["SLURM_CPUS_PER_TASK"]), len(os.sched_getaffinity(
 
 task = int(sys.argv[1])
 cases = [c for c in manifest["cases"] if c["task"] == task]
-if len(cases) != 10:
+if len(cases) != 1:
     raise RuntimeError("Invalid array task.")
 command = [str(Path(os.environ["MPI_HOME"]) / "bin/mpiexec"), "-launcher",
            "fork", "-hosts", socket.gethostname().split(".")[0],
@@ -85,26 +85,25 @@ for case in cases:
                 cwd=directory, stdout=stream, stderr=subprocess.STDOUT)
         result["elapsed_seconds"] = time.monotonic() - start
 
-        # DOCK creates one auxiliary .out file for each non-root MPI rank.
-        # Preserve those diagnostics under zzz.logs, not the scientific directory.
-        rank_errors = []
-        rank_directory = root / "zzz.logs" / case["method"] / case["name"] / result["array_job_id"]
-        for rank_log in directory.glob("islands.out.*"):
-            if not rank_log.suffix[1:].isdigit():
-                continue
-            rank_directory.mkdir(parents=True, exist_ok=True)
-            target = rank_directory / rank_log.name
-            if target.exists():
-                raise RuntimeError(f"Existing MPI rank log: {target}")
-            rank_log.rename(target)
-            with target.open(errors="replace") as stream:
-                if any("ERROR:" in line for line in stream):
-                    rank_errors.append(str(target))
-        if rank_errors:
-            raise RuntimeError("MPI worker error: " + ", ".join(rank_errors))
         if proc.returncode:
             raise RuntimeError(f"DOCK exit status: {proc.returncode}")
+
+        residual = [
+            p.name for p in directory.glob("islands.out.*")
+            if p.suffix[1:].isdigit()
+        ]
+
+        if residual:
+            raise RuntimeError(
+                "MPI worker-log cleanup failed: " + ", ".join(residual)
+            )
+
+        result["worker_log_cleanup"] = "PASS"
+        result["binary_sha256"] = manifest["assets"][manifest["binary"]]
         result.update(check["collect"](case, manifest))
+        result["mol2_sha256"] = prep["digest"](
+            directory / "islands_clustered.mol2"
+        )
         result["status"] = "completed"
     except Exception as error:
         result.setdefault("elapsed_seconds", time.monotonic() - start)

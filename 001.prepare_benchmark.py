@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Freeze benchmark inputs, configuration, and all 70 DOCK inputs."""
+"""Freeze benchmark inputs, configuration, and all 60 DOCK inputs."""
 
 import hashlib
 import json
@@ -125,6 +125,28 @@ def prepare():
     ligand = f"zzz.inputs/ligands_{population}.mol2"
     snapshot(c["LIGAND_FILE"], ligand)
     snapshot(c["DOCK_BIN"], "zzz.executables/dock6.mpi")
+    snapshot(c["SAMPLE_METADATA"], "zzz.inputs/sampling.json")
+    snapshot(c["SOURCE_MANIFEST"], "zzz.inputs/grid_asset_manifest.json")
+    snapshot(
+        Path(c["MG_ROOT"]) / "logs/generation_result.json",
+        "zzz.inputs/grid_generation_result.json"
+    )
+    snapshot(
+        Path(c["BUILD_ROOT"]) / "metadata/source_commit.txt",
+        "zzz.executables/source_commit.txt"
+    )
+
+    binary_checksum = assets["zzz.executables/dock6.mpi"]
+    checksum_file = Path(c["BUILD_ROOT"]) / "executables/SHA256SUMS"
+
+    expected_binary = [
+        line.split()[0]
+        for line in checksum_file.read_text().splitlines()
+        if line.split()[-1] == "dock6.mpi"
+    ]
+
+    if expected_binary != [binary_checksum]:
+        raise RuntimeError("Corrected binary checksum mismatch.")
     if c["BASELINE"]:
         snapshot(c["BASELINE"], "zzz.executables/dock6.baseline")
 
@@ -140,7 +162,7 @@ def prepare():
     for suffix in (".bmp", ".nrg"):
         snapshot(c["GRID_PREFIX"] + suffix, "zzz.inputs/grid" + suffix, True)
     prefixes = json.loads(Path(c["MG_COMPONENTS"]).read_text())["prefixes"]
-    if not prefixes or len(set(prefixes)) != len(prefixes):
+    if len(prefixes) != 20 or len(set(prefixes)) != 20:
         raise RuntimeError("Invalid MultiGrid prefix list.")
     for prefix in prefixes:
         if Path(prefix).name != prefix:
@@ -171,19 +193,12 @@ def prepare():
     }.items()):
         raise RuntimeError("The benchmark requires Analysis, clustering, scoring, and full retention.")
     cases = []
-    for task in range(1, 8):
-        multi = task == 7
-        if multi:
-            method, metric, metrics = "Multi_Descriptor_Islands", None, [
-                "HMS", "Tanimoto", "Volume_Overlap", "FMS", "FPS"]
-        else:
-            method, metric, _, metrics = METHODS[task - 1]
+    for task in range(1, 7):
+        method, metric, _, metrics = METHODS[task - 1]
         for index in range(10):
-            value = cutoffs[task - 1][index] if not multi else None
-            cutoff = ({key: cutoffs[i][index] for i, key in enumerate(
-                ("hms", "tanimoto", "volume_overlap", "fms", "fps"))}
-                if multi else value)
-            name = f"configuration_{index+1:02d}" if multi else "cutoff_" + label(value)
+            value = cutoffs[task - 1][index]
+            cutoff = value
+            name = "cutoff_" + label(value)
             directory = f"zzz.results/{method}/{name}"
             folder = ROOT / directory
             folder.mkdir(parents=True, exist_ok=True)
@@ -201,16 +216,10 @@ def prepare():
                 "vdw_defn_file": rel("zzz.inputs/parameters/vdw_AMBER_parm99.defn"),
                 "flex_defn_file": rel("zzz.inputs/parameters/flex.defn"),
                 "ligand_outfile_prefix": "islands",
-                "similarity_island_clustering_type": "multi_descriptor" if multi else "single_score",
+                "similarity_island_clustering_type": "single_score",
             })
-            if multi:
-                for descriptor in ("hms", "tanimoto", "volume", "fms", "fps"):
-                    p[f"similarity_island_descriptor_use_{descriptor}"] = "yes"
-                for key, threshold in cutoff.items():
-                    p[f"similarity_island_{key}_cutoff"] = threshold
-            else:
-                p["similarity_island_scoring_type"] = metric
-                p[f"similarity_island_{metric}_cutoff"] = value
+            p["similarity_island_scoring_type"] = metric
+            p[f"similarity_island_{metric}_cutoff"] = value
             if "FMS" in metrics:
                 p["pharmacophore_defn_file"] = rel("zzz.inputs/parameters/ph4.defn")
             if "FPS" in metrics:
@@ -229,15 +238,22 @@ def prepare():
                     p["similarity_island_fps_grid_prefix"] = rel("zzz.inputs/grid")
             text = "".join(f"{key:<65} {val}\n" for key, val in p.items())
             (folder / "islands.in").write_text(text)
-            cases.append({"task": task, "index": index + 1, "method": method,
+            cases.append({"task": (task - 1) * 10 + index + 1, "index": index + 1, "method": method,
                           "cutoff": cutoff, "name": name, "directory": directory,
                           "metrics": metrics, "input": text})
 
-    source_repo = Path(c["DOCK_BIN"]).parent.parent
-    commit = subprocess.run(["git", "-C", str(source_repo), "rev-parse", "HEAD"],
-                            capture_output=True, text=True)
+    source_commit = (
+        ROOT / "zzz.executables/source_commit.txt"
+    ).read_text().strip()
+
+    if not source_commit.startswith("86d8ea99"):
+        raise RuntimeError("Unexpected production source commit.")
+
+    if len(cases) != 60:
+        raise RuntimeError("Expected exactly 60 calculations.")
+
     manifest = {
-        "source_commit_at_preparation": commit.stdout.strip() if commit.returncode == 0 else None,
+        "source_commit_at_preparation": source_commit,
         "system": c["SYSTEM"], "population": population, "ranks": ranks,
         "case_timeout": int(c["CASE_TIMEOUT"]), "ligand": ligand,
         "binary": "zzz.executables/dock6.mpi",

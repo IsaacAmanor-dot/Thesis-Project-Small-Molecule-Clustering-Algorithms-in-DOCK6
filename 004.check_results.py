@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate completed runs and report the state of the 70 calculations."""
+"""Validate completed runs and report the state of the 60 calculations."""
 
 import csv
 import itertools

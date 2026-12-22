@@ -1,58 +1,124 @@
 # Small-Molecule Clustering Algorithms in DOCK6
 
-## Large-scale 1O86 benchmark
+## Large-scale Similarity Island benchmarking
 
-This branch benchmarks seven Similarity Island clustering methods
-using 2,447,319 de novo generated molecules.
+This workflow benchmarks six Similarity Island clustering methods
+using MPI-enabled DOCK6 and configurable molecular populations.
 
-The original 5,282-molecule experiment remains on `main`.
+The current experiment uses 100,000 randomly selected de novo
+generated molecules from a population of 2,447,319 molecules
+for the 1O86 receptor system.
 
-## Configuration
+## Experimental configuration
 
-All system paths, executables, grid settings, molecular cutoffs,
-and Slurm resources are defined in `000.configuration.sh`.
+- DOCK version: 6.14
+- Molecular population: 100,000
+- Random sampling without replacement
+- MPI ranks per calculation: 40
+- Concurrent nodes: 6
+- Clustering methods: 6
+- Cutoffs per method: 10
+- Total calculations: 60
+- MultiGrid components: 20
 
-The MultiGrid calculation uses 20 components: the 19 receptor
-residues nearest to the crystallographic ligand, ranked by minimum
-heavy-atom distance, and one component containing the remaining residues.
+The native serial executable and multi-descriptor clustering
+are excluded from this experiment.
 
-## Generate scoring grids
+## Clustering methods
 
-```bash
-python3 000.prepare_multigrid.py prepare
+1. HMS Islands
+2. Tanimoto Islands
+3. Volume Overlap Islands
+4. FMS Islands
+5. Cartesian FPS Islands
+6. MultiGrid FPS Islands
 
-source 000.configuration.sh
-mkdir -p "$LOG_ROOT"
+## Software and reproducibility
 
-sbatch --partition="$GRID_PARTITION" \
-       --time="$GRID_WALLTIME" \
-       --output="$LOG_ROOT/multigrid-%j.out" \
-       --error="$LOG_ROOT/multigrid-%j.err" \
-       000.generate_multigrid.slurm
+The MPI executable incorporates the Similarity Island runtime
+optimization, automatic MPI worker-log cleanup, pharmacophore
+ring-radius correction, and exact HMS cutoff screening.
 
-```
+The molecular dataset, sampling metadata, executable, receptor,
+scoring grids, and scoring parameters are preserved with
+SHA-256 checksums.
 
-## Benchmark
+MultiGrid preparation selects the 19 receptor residues nearest
+to the crystallographic ligand and creates one additional
+component containing the remaining residues.
 
-After grid validation and memory/runtime feasibility assessment,
-run the following scripts in order:
+Generated grids are validated for geometry, energy model,
+binary structure, and finite energies. Bytewise identity with
+the original supplied grid is recorded separately.
 
-    python3 001.prepare_benchmark.py
-    bash 003.submit.sh
+## Workflow
+
+All experimental settings are centralized in
+000.configuration.sh.
+
+### Prepare and submit the pilot
+
+    bash 003.submit.sh --pilot
+
+The submission script automatically prepares, generates, and
+validates the scoring grids when they are unavailable.
+
+It then prepares all 60 clustering configurations and submits
+the MultiGrid FPS calculation with cutoff 5 as a feasibility
+pilot using 40 MPI ranks.
+
+### Submit the remaining calculations
+
+After successful pilot validation:
+
+    bash 003.submit.sh --production
+
+Each cutoff is assigned an independent Slurm array task.
+The validated pilot is retained as one of the 60 production
+calculations.
+
+### Monitor progress
+
     python3 004.check_results.py
+
+### Analyze completed results
+
     python3 005.analyze_results.py
 
-The benchmark retains seven methods and ten configurations per method.
-Each Slurm array task runs its configurations sequentially.
+The analysis script verifies completed molecular outputs,
+collects clustering statistics and runtime measurements,
+and generates publication-style individual and combined
+figures in PDF and PNG formats.
 
-## Outputs
+## Directory structure
 
-- zzz.multigrid/: generated scoring grids.
-- zzz.inputs/: frozen molecular inputs and experiment manifest.
-- zzz.executables/: frozen DOCK executables.
-- zzz.results/: clustered molecules and calculation statistics.
-- zzz.logs/: execution logs.
-- zzz.analysis/: figures and summary tables.
+    000.configuration.sh
+    000.prepare_multigrid.py
+    000.generate_multigrid.slurm
+    001.prepare_benchmark.py
+    002.run_benchmark.slurm
+    003.submit.sh
+    004.check_results.py
+    005.analyze_results.py
+    README.md
+    zzz.multigrid/
+    zzz.inputs/
+    zzz.executables/
+    zzz.results/
+    zzz.logs/
+    zzz.analysis/
 
-FMS and multi-descriptor results remain preliminary pending
-correction and validation of the FMS self-comparison defect.
+Generated datasets, executable snapshots, grids, logs,
+calculation outputs, and figures are excluded from Git.
+
+## Scientific interpretation
+
+This experiment measures large-population MPI clustering
+performance, molecular similarity behavior, island sizes,
+and computational workload.
+
+Serial/MPI equivalence and parallel speedup are evaluated
+separately using the paired 2ITY benchmark.
+
+The MPI-only experiment does not independently establish
+serial/MPI identity or parallel efficiency at 100,000 molecules.

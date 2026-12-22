@@ -6,16 +6,21 @@ export WORK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export SI_ROOT="/gpfs/projects/rizzo/iamanor/DOCK6_Development/Similarity_Island"
 
 export SYSTEM="1O86"
-export POPULATION=2447319
+export POPULATION=100000
 
 export SYSTEM_DIR="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/001_Systems_Files/004_One_System/1O86"
 
-export LIGAND_FILE="/gpfs/projects/rizzo/iamanor/Collaborations/Pak/13_09_2026_382_Achor_DN/DOCK6-Multi-System-DeNovo/combined/All_DN_Generated.mol2"
+export DATASET_ROOT="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/005_Clustering_Dataset"
+export LIGAND_FILE="$DATASET_ROOT/All_DN_Generated_random_100000.mol2"
+export SAMPLE_METADATA="$DATASET_ROOT/All_DN_Generated_random_100000.sampling.json"
 
-# Native DOCK executables and parameter files.
+# Native grid generation utilities.
 export DOCK_ROOT="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev"
-export DOCK_BIN="$DOCK_ROOT/bin/dock6.mpi"
-export BASELINE="$SI_ROOT/dock6_si_614_mpi/bin/dock6"
+
+# Corrected production MPI executable.
+export BUILD_ROOT="$SI_ROOT/006_SMI_Serial_MPI40_Cutoff_Sweep_FMS_Fixed/zzz.build/production_corrected"
+export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
+export BASELINE=""
 
 export PARAMETER_SOURCE="$SI_ROOT/002_SMI_MPI_Regression/DOCK6-Similarity-Island-Regression-and-Benchmarking/inputs/parameters"
 
@@ -24,7 +29,7 @@ export SOURCE_FLEX_FILE="$PARAMETER_SOURCE/flex.defn"
 export SOURCE_PH4_FILE="$PARAMETER_SOURCE/ph4.defn"
 export SOURCE_CHEM_FILE="$DOCK_ROOT/parameters/chem.defn"
 
-# Original 1O86 structure and scoring assets.
+# Original receptor and scoring assets.
 export SOURCE_RECEPTOR="$SYSTEM_DIR/1O86.rec.clean.mol2"
 export SOURCE_BOX="$SYSTEM_DIR/box.pdb"
 export REFERENCE_LIGAND="$SYSTEM_DIR/1O86.lig.am1bcc.mol2"
@@ -56,13 +61,13 @@ export MG_HBMAP="$MG_ROOT/hbond_map.tsv"
 export MG_GRID_DIR="$MG_ROOT/grids"
 
 # Slurm requests are centralized here, not duplicated in the job script.
-export JOB_NAME="SMI_Benchmark"
+export JOB_NAME="SMI_1O86_100k_MPI40"
 export PARTITION="rn-long-40core"
-export WALLTIME="8-00:00:00"
+export WALLTIME="2-00:00:00"
 export CORES_PER_NODE=40
 export MPI_RANKS=40
-export MAX_NODES=7
-export CASE_TIMEOUT=691200
+export MAX_NODES=6
+export CASE_TIMEOUT=169200
 export GCC_MODULE="gcc/13.2.0"
 export MPI_MODULE="mpich/gcc/3.4.2"
 export OMP_NUM_THREADS=1
