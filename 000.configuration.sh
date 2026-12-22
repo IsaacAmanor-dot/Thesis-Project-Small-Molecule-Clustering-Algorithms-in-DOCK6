@@ -6,11 +6,11 @@ export SI_ROOT="$(dirname "$WORK_ROOT")"
 
 export SYSTEM="2ITY"
 export POPULATION=5282
-export LIGAND_FILE="$SI_ROOT/TesTING_SMI_2/000_VS_For_DOCKING_SCORE/Dock_Scored_Molecules_for_SMI_Clustering_scored.mol2"
+export LIGAND_FILE="$SI_ROOT/003_SMI_MPI_Benchmarking/zzz.inputs/ligands_5282.mol2"
 
 # Source files are copied into the benchmark; the existing suite is not run.
-export REFERENCE_INPUTS="$SI_ROOT/002_SMI_MPI_Regression/DOCK6-Similarity-Island-Regression-and-Benchmarking/inputs"
-export SOURCE_MANIFEST="$REFERENCE_INPUTS/asset_manifest.json"
+export REFERENCE_INPUTS="$SI_ROOT/003_SMI_MPI_Benchmarking/zzz.inputs"
+export SOURCE_MANIFEST="$REFERENCE_INPUTS/experiment.json"
 export RECEPTOR_FILE="$REFERENCE_INPUTS/receptor.mol2"
 export BOX_FILE="$REFERENCE_INPUTS/box.pdb"
 export GRID_PREFIX="$REFERENCE_INPUTS/grid"
@@ -22,16 +22,17 @@ export MG_COMPONENTS="$REFERENCE_INPUTS/multigrid_20/components.json"
 export MG_HBMAP="$REFERENCE_INPUTS/multigrid_20/hbond_map.tsv"
 export MG_GRID_DIR="$REFERENCE_INPUTS/multigrid_20/grids"
 
-export BASELINE="$SI_ROOT/dock6_si_614_mpi/bin/dock6"
-export DOCK_BIN="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev/bin/dock6.mpi"
+export BUILD_ROOT="$SI_ROOT/004_SMI_MPI_Runtime_Optimization/production_validation/build_cleanup_20261222_064904"
+export DOCK_SERIAL_BIN="$BUILD_ROOT/executables/dock6.serial"
+export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
 
 # Slurm requests are centralized here, not duplicated in the job script.
-export JOB_NAME="SMI_Benchmark"
+export JOB_NAME="SMI_Serial_MPI40"
 export PARTITION="rn-long-40core"
 export WALLTIME="2-00:00:00"
 export CORES_PER_NODE=40
 export MPI_RANKS=40
-export MAX_NODES=7
+export MAX_NODES=8
 export CASE_TIMEOUT=172800
 export GCC_MODULE="gcc/13.2.0"
 export MPI_MODULE="mpich/gcc/3.4.2"
@@ -44,6 +45,9 @@ export VOL_CUTOFFS="1.0 0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1"
 export FMS_CUTOFFS="0 1 2 3 4 5 7 10 15 20"
 export FPS_CARTESIAN_CUTOFFS="0 1 2 3 4 5 6 7 8 9"
 export FPS_MULTIGRID_CUTOFFS="0 1 2 3 4 5 6 7 8 9"
+
+# Retain five original combined cutoff configurations for each FPS engine.
+export MULTI_SWEEP_INDICES="1 3 5 7 10"
 
 # Common DOCK Analysis and grid-ranking parameters.
 export DOCK_COMMON_PARAMETERS="$(cat <<'PARAMETERS'
@@ -105,6 +109,6 @@ export ANALYSIS_ROOT="$WORK_ROOT/zzz.analysis"
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     printf '%s\n' "System: $SYSTEM" "Population: $POPULATION" \
         "MPI ranks: $MPI_RANKS" "Maximum nodes: $MAX_NODES" \
-        "Ligands: $LIGAND_FILE" "DOCK: $DOCK_BIN" \
+        "Ligands: $LIGAND_FILE" "Serial: $DOCK_SERIAL_BIN" "MPI: $DOCK_BIN" \
         "Results: $RESULT_ROOT"
 fi

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Summarize completed MPI calculations and generate cutoff-dependent figures."""
+"""Summarize paired serial/MPI walltimes and validate scientific identity."""
 
 import csv
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -30,7 +31,7 @@ def main():
     keys = ["total_islands", "mean_island_size", "largest_island",
             "singletons", "singleton_fraction", "similarity_calculations"]
     scores = ["HMS", "Tanimoto", "Volume_Overlap", "FMS", "FPS"]
-    shared = ["method", "configuration", "cutoff", "population", "mpi_ranks"]
+    shared = ["method", "configuration", "cutoff", "population", "mode", "mpi_ranks"]
     for case in MANIFEST["cases"]:
         path = ROOT / case["directory"] / "statistics.json"
         if not path.is_file():
@@ -38,6 +39,11 @@ def main():
         data = json.loads(path.read_text())
         if data["status"] != "completed":
             continue
+        provenance = json.loads((ROOT / "zzz.logs/workflow_provenance.json").read_text())
+        if (data.get("experiment_kind") != "production"
+                or data.get("workflow_commit") != provenance["workflow_commit"]
+                or data.get("binary_sha256") != MANIFEST["assets"][case["binary"]]):
+            raise RuntimeError(f"Unverified production record: {path}")
         info = {k: data[k] for k in shared}
         info["cutoff"] = json.dumps(data["cutoff"]) if isinstance(data["cutoff"], dict) else data["cutoff"]
         row = {**info, **{k: data[k] for k in keys}}
@@ -61,90 +67,99 @@ def main():
     write_csv("mpi_workload_statistics.csv", shared +
               ["rank", "candidate_evaluations", "work_fraction"], workload)
 
-    if not cluster:
-        print("No completed calculations to plot.")
+    paired = []
+    for method, records in groups.items():
+        configurations = {}
+        for case, data in records:
+            configurations.setdefault(case["name"], {})[case["mode"]] = (case, data)
+        for name, modes in configurations.items():
+            if set(modes) != {"serial", f"mpi_{MANIFEST['ranks']}"}:
+                continue
+            case, serial = modes["serial"]
+            mpi_case, mpi = modes[f"mpi_{MANIFEST['ranks']}"]
+            def mol2_digest(c):
+                h = hashlib.sha256()
+                with (ROOT / c["directory"] / "islands_clustered.mol2").open("rb") as stream:
+                    for block in iter(lambda: stream.read(1024 * 1024), b""):
+                        h.update(block)
+                return h.hexdigest()
+            identical = (mol2_digest(case) == serial["mol2_sha256"]
+                         == mpi["mol2_sha256"] == mol2_digest(mpi_case))
+            same_node = serial["node"] == mpi["node"]
+            same_allocation = same_node and (
+                serial["array_job_id"], serial["array_task"]) == (
+                mpi["array_job_id"], mpi["array_task"])
+            ts, tm = serial["elapsed_seconds"], mpi["elapsed_seconds"]
+            paired.append({
+                "method": method, "configuration": name, "index": case["index"],
+                "cutoff": json.dumps(case["cutoff"]) if isinstance(case["cutoff"], dict) else case["cutoff"],
+                "serial_seconds": ts, "mpi_seconds": tm,
+                "speedup": ts / tm if identical and same_allocation and tm > 0 else None,
+                "efficiency_percent": 100 * ts / (MANIFEST["ranks"] * tm)
+                    if identical and same_allocation and tm > 0 else None,
+                "identity": "PASS" if identical else "FAIL",
+                "same_allocation": same_allocation,
+                "serial_node": serial["node"], "mpi_node": mpi["node"],
+            })
+
+    columns = ["method", "configuration", "index", "cutoff", "serial_seconds",
+               "mpi_seconds", "speedup", "efficiency_percent", "identity",
+               "same_allocation", "serial_node", "mpi_node"]
+    write_csv("paired_performance.csv", columns, paired)
+    if any(row["identity"] != "PASS" for row in paired):
+        raise RuntimeError("Serial/MPI scientific identity failure. Inspect paired_performance.csv.")
+    valid = [row for row in paired if row["same_allocation"]]
+    if len(valid) != len(paired):
+        print("WARNING: Cross-allocation pairs excluded from comparative plots.")
+    if not valid:
+        print("No validated same-allocation pairs to plot.")
         return
 
     figures = ANALYSIS / "figures"
-    comparison = figures / "comparison"
-    comparison.mkdir(parents=True, exist_ok=True)
-    overview, axes = plt.subplots(3, 3, figsize=(14, 10), constrained_layout=True)
-    for ax in axes.flat:
-        ax.set_visible(False)
+    figures.mkdir(parents=True, exist_ok=True)
+    overview, axes = plt.subplots(2, 4, figsize=(19, 9), constrained_layout=True)
+    methods = list(dict.fromkeys(c["method"] for c in MANIFEST["cases"]))
 
-    for j, method in enumerate(dict.fromkeys(c["method"] for c in MANIFEST["cases"])):
-        directory = figures / method
-        directory.mkdir(parents=True, exist_ok=True)
-        pairs = groups.get(method, [])
-        if not pairs:
+    for ax, method in zip(axes.flat, methods):
+        multi = method.startswith("Multi_Descriptor_")
+        rows = sorted((r for r in valid if r["method"] == method),
+                      key=lambda r: r["index"] if multi else float(r["cutoff"]))
+        if not rows:
+            ax.set_visible(False)
             continue
-        multi = method == "Multi_Descriptor_Islands"
-        x = [case["index"] if multi else float(case["cutoff"]) for case, _ in pairs]
-        rows = [d for _, d in pairs]
-        xlabel = "Cutoff configuration" if multi else "Similarity cutoff"
+        x = [r["index"] if multi else float(r["cutoff"]) for r in rows]
 
-        def draw(ax, key, title, ylabel):
-            ax.plot(x, [r[key] for r in rows], "o-", color="#2166ac")
-            ax.set(title=title, xlabel=xlabel, ylabel=ylabel)
-            ax.set_xticks(x)
+        def draw(axis):
+            axis.plot(x, [r["serial_seconds"] for r in rows], "o-",
+                      color="#2166ac", label="Native serial")
+            axis.plot(x, [r["mpi_seconds"] for r in rows], "s-",
+                      color="#e66101", label=f"MPI ({MANIFEST['ranks']} ranks)")
+            axis.set(title=method.replace("_", " "),
+                     xlabel="Combined cutoff configuration" if multi else "Cutoff",
+                     ylabel="Complete walltime (s)")
             if multi:
-                ax.set_xticklabels([f"C{int(v)}" for v in x])
-            ax.grid(alpha=.2)
+                axis.set_xticks(x)
+                axis.set_xticklabels([f"C{i:02d}" for i in x])
+            axis.grid(alpha=.2)
+            axis.legend()
 
-        fig, ps = plt.subplots(2, 3, figsize=(13, 7), constrained_layout=True)
-        fig.suptitle(f"{method.replace('_', ' ')} | N = {MANIFEST['population']:,} | {MANIFEST['ranks']} MPI ranks")
-        for ax, (key, title, ylabel) in zip(ps.flat, [
-            ("elapsed_seconds", "Runtime", "Seconds"),
-            ("mean_island_size", "Mean island size", "Molecules / island"),
-            ("singletons", "Singleton islands", "Count"),
-            ("total_islands", "Total islands", "Count"),
-            ("largest_island", "Largest island", "Molecules"),
-            ("similarity_calculations", "Similarity evaluations", "Count"),
-        ]):
-            draw(ax, key, title, ylabel)
-        fig.savefig(directory / "clustering_performance.png", dpi=200)
+        draw(ax)
+        fig, panel = plt.subplots(figsize=(8, 5), constrained_layout=True)
+        draw(panel)
+        directory = figures / method
+        directory.mkdir(exist_ok=True)
+        for ext in ("png", "pdf"):
+            fig.savefig(directory / f"runtime_vs_cutoff.{ext}", dpi=200)
         plt.close(fig)
 
-        metrics = pairs[0][0]["metrics"]
-        fig, ps = plt.subplots(len(metrics), 1, figsize=(8, 3.2 * len(metrics)),
-                               squeeze=False, constrained_layout=True)
-        fig.suptitle(f"Head–member scores | N = {MANIFEST['population']:,}")
-        for ax, metric in zip(ps.flat, metrics):
-            for stat, marker in [("mean", "o"), ("median", "s")]:
-                ax.plot(x, [r["member_scores"][metric][stat] if
-                            r["member_scores"][metric][stat] is not None else float("nan")
-                            for r in rows], marker=marker, label=stat.title())
-            ax.set(title=metric, xlabel=xlabel, ylabel="Score")
-            ax.set_xticks(x)
-            ax.legend()
-            ax.grid(alpha=.2)
-        fig.savefig(directory / "head_member_scores.png", dpi=200)
-        plt.close(fig)
-
-        if any(r["rank_workload"] for r in rows):
-            fig, ax = plt.subplots(figsize=(9, 5), constrained_layout=True)
-            for case, r in pairs:
-                work = sorted((int(k), v) for k, v in r["rank_workload"].items())
-                if work:
-                    total = sum(v for _, v in work)
-                    if total:
-                        ax.plot([k for k, _ in work], [100 * v / total for _, v in work],
-                                ".-", label=case["name"])
-            ax.axhline(100 / MANIFEST["ranks"], color="black", linestyle=":", label="Equal count")
-            ax.set(title=f"MPI workload | N = {MANIFEST['population']:,}",
-                   xlabel="MPI rank", ylabel="Candidate evaluations (%)")
-            ax.legend(fontsize=8, ncol=2)
-            fig.savefig(directory / "mpi_workload.png", dpi=200)
-            plt.close(fig)
-
-        ax = axes.flat[j]
-        ax.set_visible(True)
-        draw(ax, "elapsed_seconds", method.replace("_", " "), "Seconds")
-
-    overview.suptitle(f"Runtime by method | N = {MANIFEST['population']:,} | {MANIFEST['ranks']} MPI ranks")
-    overview.savefig(comparison / "runtime_by_method.png", dpi=200)
+    overview.suptitle(f"{MANIFEST['system']} | {MANIFEST['population']:,} molecules | "
+                      f"{len(valid)}/{len(MANIFEST['cases']) // 2} validated pairs")
+    for ext in ("png", "pdf"):
+        overview.savefig(figures / f"all_methods_runtime.{ext}", dpi=200)
     plt.close(overview)
     print(f"Analyzed {len(cluster)}/{len(MANIFEST['cases'])} calculations.")
+    print(f"Scientific identity: {len(paired)} paired comparisons passed.")
+    print(f"Same-allocation performance comparisons: {len(valid)}.")
 
 
 if __name__ == "__main__":

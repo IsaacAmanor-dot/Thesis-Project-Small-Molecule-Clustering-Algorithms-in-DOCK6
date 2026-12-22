@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate completed runs and report the state of the 70 calculations."""
+"""Validate completed runs and report the state of the paired calculations."""
 
 import csv
 import itertools
@@ -96,11 +96,12 @@ def collect(case, manifest):
 
     pairs = re.findall(r"MPI candidate evaluations on rank\s+(\d+):\s*(\d+)", log)
     workload = {int(rank): int(value) for rank, value in pairs}
-    if manifest["ranks"] > 1:
-        if (not re.search(rf"Similarity Island MPI processes:\s*{manifest['ranks']}\b", log)
+    ranks = case["ranks"]
+    if ranks > 1:
+        if (not re.search(rf"Similarity Island MPI processes:\s*{ranks}\b", log)
                 or "MPI molecular input agreement: PASS" not in log
-                or len(pairs) != manifest["ranks"]
-                or set(workload) != set(range(manifest["ranks"]))):
+                or len(pairs) != ranks
+                or set(workload) != set(range(ranks))):
             raise RuntimeError("MPI diagnostics incomplete.")
 
     lengths = [s for _, s in sizes.values()]
@@ -118,8 +119,14 @@ def collect(case, manifest):
     }
 
 
-def report():
+def report(smoke=False):
     manifest = json.loads(MANIFEST.read_text())
+    if smoke:
+        selected = {2: "cutoff_0p7", 7: "configuration_10", 8: "configuration_10"}
+        manifest["cases"] = [
+            dict(c, directory=c["directory"].replace("zzz.results/", "zzz.validation/", 1))
+            for c in manifest["cases"] if selected.get(c["task"]) == c["name"]
+        ]
     jobs = {}
     try:
         result = subprocess.check_output(
@@ -129,7 +136,7 @@ def report():
         scheduler_available = True
     except (OSError, KeyError, subprocess.CalledProcessError):
         scheduler_available = False
-    receipt = ROOT / "zzz.logs/submission.txt"
+    receipt = ROOT / ("zzz.validation/logs/submission.txt" if smoke else "zzz.logs/submission.txt")
     job_id = receipt.read_text().strip().split(";")[0] if receipt.exists() else ""
     rows = []
     for case in manifest["cases"]:
@@ -151,10 +158,11 @@ def report():
             status = ("missing" if not (folder / "islands.in").is_file()
                       else "pending" if state else "ready")
         rows.append({"method": case["method"], "configuration": case["name"],
+                     "mode": case["mode"],
                      "status": status, "array_task": array_id if job_id else "",
                      "slurm_state": state or "",
                      "error": data.get("error", "")})
-    destination = ROOT / "zzz.analysis/calculation_status.csv"
+    destination = ROOT / ("zzz.validation/calculation_status.csv" if smoke else "zzz.analysis/calculation_status.csv")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with destination.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=list(rows[0]))
@@ -173,7 +181,7 @@ def report():
     )
 
     header = (
-        f"{'Clustering Method':<26}"
+        f"{'Clustering Method':<38}"
         + "".join(f"{label:>12}" for label in labels)
         + f"{'Progress':>12}"
     )
@@ -181,7 +189,7 @@ def report():
     separator = "-" * len(header)
 
     print()
-    print("SIMILARITY ISLAND MPI BENCHMARK")
+    print("SIMILARITY ISLAND SERIAL / MPI-40 " + ("VALIDATION" if smoke else "CUTOFF BENCHMARK"))
     print(f"Molecular population : {manifest['population']:,}")
     print(f"MPI ranks            : {manifest['ranks']}")
     print(f"Total calculations   : {len(rows)}")
@@ -194,7 +202,7 @@ def report():
         progress = 100 * counts["completed"] / len(selected)
 
         print(
-            f"{name:<26}"
+            f"{name:<38}"
             + "".join(f"{counts[state]:>12}" for state in states)
             + f"{progress:>11.1f}%"
         )
@@ -202,6 +210,8 @@ def report():
     for method in dict.fromkeys(row["method"] for row in rows):
         selected = [row for row in rows if row["method"] == method]
         print_row(method, selected)
+        for mode in dict.fromkeys(row["mode"] for row in selected):
+            print_row("  " + mode, [row for row in selected if row["mode"] == mode])
 
     print(separator)
     print_row("TOTAL", rows)
@@ -224,13 +234,13 @@ def report():
         print()
         print("CURRENTLY RUNNING")
         print("-" * 72)
-        print(f"{'Method':<26}{'Configuration':<26}{'Array task':<20}")
+        print(f"{'Method':<38}{'Configuration':<26}{'Array task':<20}")
         print("-" * 72)
 
         for row in active:
             print(
-                f"{row['method']:<26}"
-                f"{row['configuration']:<26}"
+                f"{row['method']:<38}"
+                f"{row['configuration'] + '/' + row['mode']:<26}"
                 f"{row['array_task']:<20}"
             )
 
@@ -247,7 +257,7 @@ def report():
 
         for row in problems:
             print(
-                f"{row['method']}/{row['configuration']}: "
+                f"{row['method']}/{row['configuration']}/{row['mode']}: "
                 f"{row['status']} -- {row['error']}"
             )
 
@@ -258,4 +268,7 @@ def report():
 
 
 if __name__ == "__main__":
-    report()
+    import sys
+    if sys.argv[1:] not in ([], ["--smoke"]):
+        raise SystemExit("Usage: python3 004.check_results.py [--smoke]")
+    report(smoke=sys.argv[1:] == ["--smoke"])

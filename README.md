@@ -1,39 +1,31 @@
-# Small-Molecule Clustering Algorithms in DOCK6
+# Similarity Island serial versus MPI-40 cutoff benchmark
 
-A scientific cutoff benchmark, separate from the regression test suite.
-The initial experiment clusters 5,282 molecules from the 2ITY system
-using seven methods and ten configurations per method.
+The 2ITY benchmark uses 5,282 molecules, six single-score methods with ten
+cutoffs each, and Multi-Descriptor Cartesian and MultiGrid with five original
+combined configurations each (C01, C03, C05, C07, C10). Each configuration is
+run with the native serial executable and the MPI executable using 40 ranks:
+70 matched pairs, 140 calculations.
 
 ## Run
 
-1. Edit `000.configuration.sh` to provide the executable, molecular
-   library, scoring assets, cutoffs and MPI/SLURM settings.
-2. Run `python3 001.prepare_benchmark.py` to snapshot inputs and executables
-   and create 70 independent calculation directories.
-3. Submit with `bash 003.submit.sh`.
-4. Monitor with `python3 004.check_results.py`.
-5. Generate the analysis with `python3 005.analyze_results.py`
-   (requires Matplotlib).
+1. Configure paths and verify both cleanup-enabled executables.
+2. Run `python3 001.prepare_benchmark.py` to freeze the existing 2ITY inputs,
+   both binaries, build provenance and all 140 DOCK inputs.
+3. Run `bash 003.submit.sh --smoke` and monitor with
+   `python3 004.check_results.py --smoke`. The six validation calculations
+   are isolated in `zzz.validation/` and excluded from production statistics.
+4. Commit the workflow, then run `bash 003.submit.sh` after validation passes.
+   Monitor all 140 new production calculations with `python3 004.check_results.py`.
+   The workflow commit, manifest checksum, and script hashes are frozen in
+   `zzz.logs/workflow_provenance.json`.
+5. Analyze with `python3 005.analyze_results.py`.
 
-The submission script also performs preparation/verification automatically.
-Each array task holds one exclusive node and runs its method's ten cutoffs
-sequentially. MPI ranks cooperate on one cutoff at a time.
-
-## Results
-
-FPS calculations evaluate molecular footprints internally without exporting footprint data files.
-
-All scientific outputs are under `zzz.results/<method>/<cutoff>/`.
-Non-root MPI log files are retained under `zzz.logs/<method>/<cutoff>/<job_id>/`.
-The initial input text, cutoff values, configuration and asset checksums
-are frozen in `zzz.inputs/experiment.json`. DOCK may rewrite the working
-`islands.in`. No existing run outputs are silently overwritten.
-
-Completed calculations are skipped on resubmission. Incomplete or failed
-calculations require inspection and intentional archival before retrying.
-Changing parameters after preparation requires a separate experiment directory.
-
-Analysis CSV tables and figures are under `zzz.analysis/`. The runtime is
-wall time including MPI launch, DOCK initialization, clustering, rescoring
-and output. The MPI workload records candidate evaluations, not wall time
-per rank. The initial sweep alone does not measure speedup.
+Eight array tasks can run on eight exclusive nodes. Each task executes serial
+and MPI-40 consecutively at each cutoff, with full scoring and retention.
+The primary runtime is complete subprocess walltime including MPI finalization
+and worker-log cleanup. Scientific identity is checked by clustered MOL2
+checksums within each pair. Non-root output files must be absent on success;
+failed calculations retain available diagnostics. The results are stored under
+`zzz.results/<method>/<configuration>/<mode>/`. Completed runs are skipped on
+resubmission; failed or incomplete runs require inspection before retrying.
+Comparative plots and speedup use verified same-allocation pairs only.

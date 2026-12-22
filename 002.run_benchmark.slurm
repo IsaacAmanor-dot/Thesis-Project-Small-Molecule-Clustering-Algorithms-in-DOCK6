@@ -18,7 +18,7 @@ export MPLBACKEND=Agg
 exec 9>"$LOG_ROOT/method_${SLURM_ARRAY_TASK_ID}.lock"
 flock -n 9
 
-python3 -u - "$SLURM_ARRAY_TASK_ID" <<'PY'
+python3 -u - "$SLURM_ARRAY_TASK_ID" "${1:-}" <<'PY'
 import datetime
 import json
 import os
@@ -43,14 +43,34 @@ if ranks > min(int(os.environ["SLURM_CPUS_PER_TASK"]), len(os.sched_getaffinity(
 
 task = int(sys.argv[1])
 cases = [c for c in manifest["cases"] if c["task"] == task]
-if len(cases) != 10:
+if len(cases) != (20 if 1 <= task <= 6 else 10):
     raise RuntimeError("Invalid array task.")
-command = [str(Path(os.environ["MPI_HOME"]) / "bin/mpiexec"), "-launcher",
-           "fork", "-hosts", socket.gethostname().split(".")[0],
-           "-n", str(ranks), str(root / manifest["binary"]),
-           "-i", "islands.in", "-o", "islands.out"]
+smoke = sys.argv[2] == "--smoke"
+workflow_commit = None
 
-for case in cases:
+if smoke:
+    selected = {2: "cutoff_0p7", 7: "configuration_10", 8: "configuration_10"}.get(task)
+    cases = [dict(c, directory=c["directory"].replace("zzz.results/", "zzz.validation/", 1))
+             for c in cases if c["name"] == selected]
+    if len(cases) != 2:
+        raise RuntimeError("Expected one validation pair.")
+elif sys.argv[2]:
+    raise RuntimeError("Unknown execution mode.")
+else:
+    provenance = json.loads((root / "zzz.logs/workflow_provenance.json").read_text())
+    workflow_commit = provenance["workflow_commit"]
+    if prep["digest"](prep["MANIFEST"]) != provenance["manifest_sha256"]:
+        raise RuntimeError("Frozen experiment manifest changed.")
+    for name, expected in provenance["workflow_sha256"].items():
+        if prep["digest"](root / name) != expected:
+            raise RuntimeError(f"Frozen workflow changed: {name}")
+
+for position, case in enumerate(cases, 1):
+    command = [str(root / case["binary"]), "-i", "islands.in", "-o", "islands.out"]
+    if case["ranks"] > 0:
+        command = [str(Path(os.environ["MPI_HOME"]) / "bin/mpiexec"), "-launcher",
+                   "fork", "-hosts", socket.gethostname().split(".")[0],
+                   "-n", str(case["ranks"])] + command
     directory = root / case["directory"]
     path = directory / "statistics.json"
     if path.exists():
@@ -69,12 +89,15 @@ for case in cases:
                 if line.startswith("model name")), "unknown")
     result = {"status": "running", "cpu_model": cpu, "method": case["method"], "cutoff": case["cutoff"],
               "configuration": case["name"], "population": manifest["population"],
-              "mpi_ranks": ranks, "node": socket.gethostname(),
+              "mode": case["mode"], "mpi_ranks": case["ranks"], "node": socket.gethostname(),
+              "binary_sha256": manifest["assets"][case["binary"]],
+              "experiment_kind": "validation" if smoke else "production",
+              "workflow_commit": workflow_commit,
               "array_job_id": os.environ["SLURM_ARRAY_JOB_ID"], "array_task": task,
               "started": datetime.datetime.now().astimezone().isoformat(),
               "command": shlex.join(command)}
     check["write_json"](path, result)
-    print(f"[{case['index']}/10] {case['directory']}", flush=True)
+    print(f"[{position}/{len(cases)}] {case['directory']}", flush=True)
     start = time.monotonic()
     try:
         with (directory / "execution.log").open("w") as stream:
@@ -85,26 +108,28 @@ for case in cases:
                 cwd=directory, stdout=stream, stderr=subprocess.STDOUT)
         result["elapsed_seconds"] = time.monotonic() - start
 
-        # DOCK creates one auxiliary .out file for each non-root MPI rank.
-        # Preserve those diagnostics under zzz.logs, not the scientific directory.
-        rank_errors = []
-        rank_directory = root / "zzz.logs" / case["method"] / case["name"] / result["array_job_id"]
-        for rank_log in directory.glob("islands.out.*"):
-            if not rank_log.suffix[1:].isdigit():
-                continue
-            rank_directory.mkdir(parents=True, exist_ok=True)
-            target = rank_directory / rank_log.name
-            if target.exists():
-                raise RuntimeError(f"Existing MPI rank log: {target}")
-            rank_log.rename(target)
-            with target.open(errors="replace") as stream:
-                if any("ERROR:" in line for line in stream):
-                    rank_errors.append(str(target))
-        if rank_errors:
-            raise RuntimeError("MPI worker error: " + ", ".join(rank_errors))
         if proc.returncode:
             raise RuntimeError(f"DOCK exit status: {proc.returncode}")
+        rank_logs = [p.name for p in directory.glob("islands.out.*")
+                     if p.suffix[1:].isdigit()]
+        if rank_logs:
+            raise RuntimeError("Worker-log cleanup failed: " + ", ".join(rank_logs))
+        result["worker_log_cleanup"] = "PASS"
         result.update(check["collect"](case, manifest))
+        result["mol2_sha256"] = prep["digest"](directory / "islands_clustered.mol2")
+
+        # Verify exact scientific output before accepting the second half of each pair.
+        peer = next(c for c in cases if
+                    c["method"] == case["method"] and c["name"] == case["name"]
+                    and c["mode"] != case["mode"])
+        peer_path = root / peer["directory"] / "statistics.json"
+        if peer_path.is_file():
+            comparison = json.loads(peer_path.read_text())
+            if comparison["status"] == "completed":
+                if comparison["mol2_sha256"] != result["mol2_sha256"]:
+                    raise RuntimeError("Serial/MPI clustered MOL2 files differ.")
+                result["paired_identity"] = "PASS"
+                print("PASS: Serial/MPI clustered MOL2 identity.", flush=True)
         result["status"] = "completed"
     except Exception as error:
         result.setdefault("elapsed_seconds", time.monotonic() - start)
