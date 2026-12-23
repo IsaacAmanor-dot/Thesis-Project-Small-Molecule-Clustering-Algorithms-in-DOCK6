@@ -9,3 +9,6 @@ initialize_smi_benchmark.sh
 zzz.multigrid/
 zzz.testset/
 zzz.datasets/
+zzz.build/
+zzz.datasets
+zzz.multigrid

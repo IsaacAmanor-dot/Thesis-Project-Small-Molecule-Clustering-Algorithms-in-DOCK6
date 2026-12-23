@@ -49,7 +49,7 @@ export SAMPLE_METADATA="${SAMPLE_PREFIX}.sampling.json"
 export DOCK_ROOT="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev"
 
 # Scientifically validated Optimization III MPI executable.
-export BUILD_ROOT="$SI_ROOT/009_SMI_HMS_MultiDescriptor_Optimization/zzz.build/hms_fms_memory_optimized"
+export BUILD_ROOT="$BENCHMARK_ROOT/zzz.build/rn_opt3"
 export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
 export BASELINE=""
 
@@ -71,7 +71,7 @@ export MG_ROOT="$BENCHMARK_ROOT/zzz.multigrid"
 export MG_NUMBER_OF_GRIDS=20
 
 export GRID_SPACING=0.3
-export GRID_PARTITION="long-40core"
+export GRID_PARTITION="rn-long-40core"
 export GRID_WALLTIME="2-00:00:00"
 
 # Generated and validated inputs for the clustering benchmark.
@@ -92,13 +92,13 @@ export MG_HBMAP="$MG_ROOT/hbond_map.tsv"
 export MG_GRID_DIR="$MG_ROOT/grids"
 
 # Slurm requests are centralized here, not duplicated in the job script.
-export JOB_NAME="SMI_1O86_${POPULATION}_MPI40"
-export PARTITION="long-40core"
-export WALLTIME="2-00:00:00"
+export JOB_NAME="SMI_RN_1O86_${POPULATION}_MPI40"
+export PARTITION="rn-long-40core"
+export WALLTIME="8-08:00:00"
 export CORES_PER_NODE=40
 export MPI_RANKS=40
 export MAX_NODES=6
-export CASE_TIMEOUT=169200
+export CASE_TIMEOUT=716400
 export GCC_MODULE="gcc/13.2.0"
 export MPI_MODULE="mpich/gcc/3.4.2"
 export OMP_NUM_THREADS=1
@@ -170,7 +170,7 @@ export ANALYSIS_ROOT="$WORK_ROOT/zzz.analysis"
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     printf '%s\n' "System: $SYSTEM" "Population: $POPULATION" \
-        "MPI ranks: $MPI_RANKS" "Maximum nodes: $MAX_NODES" \
+        "MPI ranks: $MPI_RANKS" "Array concurrency: Slurm-managed" \
         "Ligands: $LIGAND_FILE" "DOCK: $DOCK_BIN" \
         "Results: $RESULT_ROOT"
 fi

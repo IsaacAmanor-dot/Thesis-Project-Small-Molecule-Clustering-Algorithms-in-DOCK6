@@ -12,9 +12,6 @@ import sys
 ROOT = Path(__file__).resolve().parent
 
 TESTSETS = (
-    "10k",
-    "50k",
-    "100k",
     "250k",
     "500k",
     "1M",
@@ -102,9 +99,9 @@ print()
 print("COMPREHENSIVE SIMILARITY ISLAND MPI BENCHMARK")
 print()
 print("System              : 1O86")
-print("Molecular testsets  : 6")
+print(f"Molecular testsets  : {len(TESTSETS)}")
 print("MPI ranks           : 40")
-print("Total calculations  : 360")
+print(f"Total calculations  : {60 * len(TESTSETS)}")
 print()
 
 header = (
@@ -141,7 +138,7 @@ print("-" * len(header))
 
 display("TOTAL", total)
 
-progress = total["completed"] / 360
+progress = total["completed"] / (60 * len(TESTSETS))
 
 filled = int(50 * progress)
 
@@ -153,7 +150,7 @@ print(
     + f"] {100 * progress:.1f}%"
 )
 
-print(f"Completed: {total['completed']}/360 calculations")
+print(f"Completed: {total['completed']}/{60 * len(TESTSETS)} calculations")
 
 print()
 print("FEASIBILITY PILOTS")
@@ -173,5 +170,5 @@ passed = sum(
 )
 
 print()
-print(f"Successful feasibility pilots: {passed}/6")
+print(f"Successful feasibility pilots: {passed}/{len(TESTSETS)}")
 

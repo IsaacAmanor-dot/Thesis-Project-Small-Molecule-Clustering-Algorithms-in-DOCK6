@@ -9,9 +9,6 @@ import subprocess
 ROOT = Path(__file__).resolve().parent
 
 TESTSETS = (
-    "10k",
-    "50k",
-    "100k",
     "250k",
     "500k",
     "1M",
@@ -77,5 +74,5 @@ for name in TESTSETS:
     print(f"PASS: Testset prepared: {name}")
 
 print()
-print("PASS: All six independent MPI workflows prepared.")
+print("PASS: All three independent RN MPI workflows prepared.")
 

@@ -133,7 +133,7 @@ if h.hexdigest() != data.get("mol2_sha256"):
 print("PASS: Production pilot validated.")
 PY
 
-    ARRAY="1-55,57-60%${MAX_NODES}"
+    ARRAY="1-55,57-60"
 fi
 
 JOB_ID="$(sbatch --parsable \

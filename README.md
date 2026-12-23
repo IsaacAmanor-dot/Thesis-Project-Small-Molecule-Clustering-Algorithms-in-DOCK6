@@ -13,12 +13,12 @@ MPI implementation.
 
 - Receptor system: 1O86
 - Original molecular population: 2,447,319
-- Nested molecular populations: 10k, 50k, 100k, 250k, 500k, and 1M
+- Molecular populations: 250k, 500k, and 1M
 - MPI ranks per calculation: 40
 - Clustering methods: 6
 - Cutoffs per method: 10
 - Calculations per population: 60
-- Total calculations: 360
+- Total calculations: 180
 - MultiGrid components: 20
 
 ## Clustering methods
@@ -53,9 +53,7 @@ Prepare the independent testset workflows:
 
     python3 000.prepare_testsets.py
 
-Generate the additional molecular populations:
-
-    python3 000.sample_testsets.py
+Reuse the existing molecular samples and validated scoring grids from the original comprehensive benchmark.
 
 Each testset contains its own frozen inputs, executable snapshot,
 Slurm submission records, results, and analysis.
@@ -67,7 +65,7 @@ Validated MultiGrid assets are shared across all testsets.
 
 Enter the selected molecular testset:
 
-    cd zzz.testset/10k
+    cd zzz.testset/250k
 
 Prepare and verify the 60 clustering configurations:
 
@@ -100,9 +98,6 @@ individual array tasks.
     zzz.datasets/
     zzz.multigrid/
     zzz.testset/
-        10k/
-        50k/
-        100k/
         250k/
         500k/
         1M/
@@ -128,3 +123,15 @@ regression provenance are recorded in:
 This experiment evaluates large-scale MPI performance. It does
 not independently establish serial/MPI equivalence at every
 molecular population.
+
+## RN hardware benchmark
+
+- Partition: rn-long-40core
+- Walltime: 8 days and 8 hours
+- Exclusive allocation of one node per calculation
+- All available node memory
+- Array concurrency managed by Slurm
+
+The RN-compiled MPI executable is byte-identical to the
+previously validated Opt-III executable. Molecular samples,
+scoring grids, and clustering configurations remain unchanged.
