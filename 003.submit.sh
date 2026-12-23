@@ -109,7 +109,7 @@ directory = Path(case["directory"])
 path = directory / "statistics.json"
 
 if not path.is_file():
-    raise RuntimeError("Run the 100k pilot first.")
+    raise RuntimeError("Run the testset pilot first.")
 
 data = json.loads(path.read_text())
 

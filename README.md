@@ -1,28 +1,25 @@
 # Small-Molecule Clustering Algorithms in DOCK6
 
-## Large-scale Similarity Island benchmarking
+## Comprehensive Similarity Island MPI Benchmarking
 
-This workflow benchmarks six Similarity Island clustering methods
-using MPI-enabled DOCK6 and configurable molecular populations.
+This workflow evaluates the computational scalability, memory
+consumption, runtime, and clustering behavior of six Similarity
+Island methods implemented in DOCK6.
 
-The current experiment uses 100,000 randomly selected de novo
-generated molecules from a population of 2,447,319 molecules
-for the 1O86 receptor system.
+The experiment uses the scientifically validated Optimization III
+MPI implementation.
 
 ## Experimental configuration
 
-- DOCK version: 6.14
-- Molecular population: 100,000
-- Random sampling without replacement
+- Receptor system: 1O86
+- Original molecular population: 2,447,319
+- Nested molecular populations: 10k, 50k, 100k, 250k, 500k, and 1M
 - MPI ranks per calculation: 40
-- Concurrent nodes: 6
 - Clustering methods: 6
 - Cutoffs per method: 10
-- Total calculations: 60
+- Calculations per population: 60
+- Total calculations: 360
 - MultiGrid components: 20
-
-The native serial executable and multi-descriptor clustering
-are excluded from this experiment.
 
 ## Clustering methods
 
@@ -33,92 +30,101 @@ are excluded from this experiment.
 5. Cartesian FPS Islands
 6. MultiGrid FPS Islands
 
-## Software and reproducibility
+Multi-descriptor and Non-MPI calculations are excluded from
+this large-scale benchmark.
 
-The MPI executable incorporates the Similarity Island runtime
-optimization, automatic MPI worker-log cleanup, pharmacophore
-ring-radius correction, and exact HMS cutoff screening.
+## Molecular sampling
 
-The molecular dataset, sampling metadata, executable, receptor,
-scoring grids, and scoring parameters are preserved with
-SHA-256 checksums.
+Molecular populations are sampled without replacement while
+preserving the original molecular order and DOCK annotations.
 
-MultiGrid preparation selects the 19 receptor residues nearest
-to the crystallographic ligand and creates one additional
-component containing the remaining residues.
+The existing 100k and 500k datasets are retained unchanged.
+Additional molecular populations are constructed through nested
+random sampling.
 
-Generated grids are validated for geometry, energy model,
-binary structure, and finite energies. Bytewise identity with
-the original supplied grid is recorded separately.
+    10k ⊂ 50k ⊂ 100k ⊂ 250k ⊂ 500k ⊂ 1M
 
-## Workflow
+Sampling metadata contains the random seeds, original record
+indices, molecular populations, and SHA256 checksums.
 
-All experimental settings are centralized in
-000.configuration.sh.
+## Workflow preparation
 
-### Prepare and submit the pilot
+Prepare the independent testset workflows:
+
+    python3 000.prepare_testsets.py
+
+Generate the additional molecular populations:
+
+    python3 000.sample_testsets.py
+
+Each testset contains its own frozen inputs, executable snapshot,
+Slurm submission records, results, and analysis.
+
+The canonical workflow scripts remain in the repository root.
+Validated MultiGrid assets are shared across all testsets.
+
+## Input generation and submission
+
+Enter the selected molecular testset:
+
+    cd zzz.testset/10k
+
+Prepare and verify the 60 clustering configurations:
+
+    python3 001.prepare_benchmark.py
+    python3 001.prepare_benchmark.py --verify
+
+Submit the MultiGrid FPS feasibility pilot:
 
     bash 003.submit.sh --pilot
 
-The submission script automatically prepares, generates, and
-validates the scoring grids when they are unavailable.
-
-It then prepares all 60 clustering configurations and submits
-the MultiGrid FPS calculation with cutoff 5 as a feasibility
-pilot using 40 MPI ranks.
-
-### Submit the remaining calculations
-
-After successful pilot validation:
+After scientific validation of the pilot, submit the remaining
+59 calculations:
 
     bash 003.submit.sh --production
 
-Each cutoff is assigned an independent Slurm array task.
-The validated pilot is retained as one of the 60 production
-calculations.
-
-### Monitor progress
+## Monitoring and analysis
 
     python3 004.check_results.py
-
-### Analyze completed results
-
     python3 005.analyze_results.py
 
-The analysis script verifies completed molecular outputs,
-collects clustering statistics and runtime measurements,
-and generates publication-style individual and combined
-figures in PDF and PNG formats.
+Performance measurements include complete walltime, clustering
+time, computational workload, island statistics, and molecular
+similarity distributions.
+
+Memory consumption can be obtained from Slurm accounting for
+individual array tasks.
 
 ## Directory structure
 
-    000.configuration.sh
-    000.prepare_multigrid.py
-    000.generate_multigrid.slurm
-    001.prepare_benchmark.py
-    002.run_benchmark.slurm
-    003.submit.sh
-    004.check_results.py
-    005.analyze_results.py
-    README.md
+    zzz.datasets/
     zzz.multigrid/
-    zzz.inputs/
-    zzz.executables/
-    zzz.results/
-    zzz.logs/
-    zzz.analysis/
+    zzz.testset/
+        10k/
+        50k/
+        100k/
+        250k/
+        500k/
+        1M/
 
-Generated datasets, executable snapshots, grids, logs,
-calculation outputs, and figures are excluded from Git.
+Generated molecular datasets, scoring grids, executable snapshots,
+logs, results, and analysis files are excluded from Git.
 
-## Scientific interpretation
+Large-scale calculations are performed in scratch storage.
+Permanent source code and validated executable builds are
+maintained in project storage.
 
-This experiment measures large-population MPI clustering
-performance, molecular similarity behavior, island sizes,
-and computational workload.
+## Scientific validation
 
-Serial/MPI equivalence and parallel speedup are evaluated
-separately using the paired 2ITY benchmark.
+The selected MPI executable passed the complete 2ITY regression
+benchmark containing 5,282 molecules and 140 scientifically
+validated calculations, including 70 MPI calculations.
 
-The MPI-only experiment does not independently establish
-serial/MPI identity or parallel efficiency at 100,000 molecules.
+The production source commit, executable SHA256 checksum, and
+regression provenance are recorded in:
+
+    zzz.comprehensive_experiment.json
+
+This experiment evaluates large-scale MPI performance. It does
+not independently establish serial/MPI equivalence at every
+molecular population.

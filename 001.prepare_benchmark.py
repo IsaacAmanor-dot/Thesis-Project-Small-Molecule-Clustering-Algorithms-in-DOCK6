@@ -132,11 +132,25 @@ def prepare():
         "zzz.inputs/grid_generation_result.json"
     )
     snapshot(
-        Path(c["BUILD_ROOT"]) / "metadata/source_commit.txt",
-        "zzz.executables/source_commit.txt"
+        ROOT.parent.parent / "zzz.comprehensive_experiment.json",
+        "zzz.executables/release_provenance.json"
     )
 
     binary_checksum = assets["zzz.executables/dock6.mpi"]
+
+    if binary_checksum != "0a24abc24220d005bb34f5cd86421af61734844642a77de1a6a43437e56dd91f":
+        raise RuntimeError("Incorrect Optimization III executable.")
+
+    sampling = json.loads(
+        Path(c["SAMPLE_METADATA"]).read_text()
+    )
+
+    if (
+        sampling["sample_population"] != population
+        or sampling["sample_sha256"] != assets[ligand]
+    ):
+        raise RuntimeError("Molecular sampling metadata mismatch.")
+
     checksum_file = Path(c["BUILD_ROOT"]) / "executables/SHA256SUMS"
 
     expected_binary = [
@@ -242,12 +256,20 @@ def prepare():
                           "cutoff": cutoff, "name": name, "directory": directory,
                           "metrics": metrics, "input": text})
 
-    source_commit = (
-        ROOT / "zzz.executables/source_commit.txt"
-    ).read_text().strip()
+    release = json.loads(
+        (ROOT / "zzz.executables/release_provenance.json").read_text()
+    )
 
-    if not source_commit.startswith("86d8ea99"):
-        raise RuntimeError("Unexpected production source commit.")
+    source_commit = release["source_commit"]
+
+    if (
+        source_commit != "a83caeef60002a9671d1d769157553ebc2ec8f63"
+        or release["binary_sha256"] != binary_checksum
+        or release["scientific_identity"] != "PASS"
+        or release["regression_calculations"] != 140
+        or release["regression_mpi_calculations"] != 70
+    ):
+        raise RuntimeError("Invalid production release provenance.")
 
     if len(cases) != 60:
         raise RuntimeError("Expected exactly 60 calculations.")

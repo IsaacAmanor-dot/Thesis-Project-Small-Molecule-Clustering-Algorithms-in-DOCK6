@@ -7,3 +7,5 @@ __pycache__/
 *.pyc
 initialize_smi_benchmark.sh
 zzz.multigrid/
+zzz.testset/
+zzz.datasets/

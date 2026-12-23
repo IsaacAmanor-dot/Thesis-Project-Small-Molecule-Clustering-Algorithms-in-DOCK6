@@ -6,19 +6,50 @@ export WORK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export SI_ROOT="/gpfs/projects/rizzo/iamanor/DOCK6_Development/Similarity_Island"
 
 export SYSTEM="1O86"
-export POPULATION=100000
+export BENCHMARK_ROOT="$(dirname "$(dirname "$WORK_ROOT")")"
+export TESTSET="$(basename "$WORK_ROOT")"
+
+if [[ "$(basename "$(dirname "$WORK_ROOT")")" != "zzz.testset" ]]; then
+    echo "Run the workflow from zzz.testset/<population>." >&2
+    return 1 2>/dev/null || exit 1
+fi
+
+case "$TESTSET" in
+    10k)  export POPULATION=10000 ;;
+    50k)  export POPULATION=50000 ;;
+    100k) export POPULATION=100000 ;;
+    250k) export POPULATION=250000 ;;
+    500k) export POPULATION=500000 ;;
+    1M)   export POPULATION=1000000 ;;
+    *)
+        echo "Unknown molecular testset: $TESTSET" >&2
+        return 1 2>/dev/null || exit 1
+        ;;
+esac
 
 export SYSTEM_DIR="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/001_Systems_Files/004_One_System/1O86"
 
 export DATASET_ROOT="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/005_Clustering_Dataset"
-export LIGAND_FILE="$DATASET_ROOT/All_DN_Generated_random_100000.mol2"
-export SAMPLE_METADATA="$DATASET_ROOT/All_DN_Generated_random_100000.sampling.json"
+case "$TESTSET" in
+    100k)
+        SAMPLE_PREFIX="$DATASET_ROOT/All_DN_Generated_random_100000"
+        ;;
+    500k)
+        SAMPLE_PREFIX="$DATASET_ROOT/All_DN_Generated_random_500k"
+        ;;
+    *)
+        SAMPLE_PREFIX="$BENCHMARK_ROOT/zzz.datasets/All_DN_Generated_random_$TESTSET"
+        ;;
+esac
+
+export LIGAND_FILE="${SAMPLE_PREFIX}.mol2"
+export SAMPLE_METADATA="${SAMPLE_PREFIX}.sampling.json"
 
 # Native grid generation utilities.
 export DOCK_ROOT="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev"
 
-# Corrected production MPI executable.
-export BUILD_ROOT="$SI_ROOT/006_SMI_Serial_MPI40_Cutoff_Sweep_FMS_Fixed/zzz.build/production_corrected"
+# Scientifically validated Optimization III MPI executable.
+export BUILD_ROOT="$SI_ROOT/009_SMI_HMS_MultiDescriptor_Optimization/zzz.build/hms_fms_memory_optimized"
 export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
 export BASELINE=""
 
@@ -36,11 +67,11 @@ export REFERENCE_LIGAND="$SYSTEM_DIR/1O86.lig.am1bcc.mol2"
 export ORIGINAL_GRID_PREFIX="$SYSTEM_DIR/1O86.rec"
 
 # MultiGrid generation: 19 selected residues and one remainder.
-export MG_ROOT="$WORK_ROOT/zzz.multigrid"
+export MG_ROOT="$BENCHMARK_ROOT/zzz.multigrid"
 export MG_NUMBER_OF_GRIDS=20
 
 export GRID_SPACING=0.3
-export GRID_PARTITION="rn-long-40core"
+export GRID_PARTITION="long-40core"
 export GRID_WALLTIME="2-00:00:00"
 
 # Generated and validated inputs for the clustering benchmark.
@@ -61,8 +92,8 @@ export MG_HBMAP="$MG_ROOT/hbond_map.tsv"
 export MG_GRID_DIR="$MG_ROOT/grids"
 
 # Slurm requests are centralized here, not duplicated in the job script.
-export JOB_NAME="SMI_1O86_100k_MPI40"
-export PARTITION="rn-long-40core"
+export JOB_NAME="SMI_1O86_${POPULATION}_MPI40"
+export PARTITION="long-40core"
 export WALLTIME="2-00:00:00"
 export CORES_PER_NODE=40
 export MPI_RANKS=40
