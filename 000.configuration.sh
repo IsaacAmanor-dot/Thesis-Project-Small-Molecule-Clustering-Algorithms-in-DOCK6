@@ -5,13 +5,74 @@ export WORK_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Original project location; this experiment runs in scratch.
 export SI_ROOT="/gpfs/projects/rizzo/iamanor/DOCK6_Development/Similarity_Island"
 
-export SYSTEM="1O86"
-export BENCHMARK_ROOT="$(dirname "$(dirname "$WORK_ROOT")")"
-export TESTSET="$(basename "$WORK_ROOT")"
 
-if [[ "$(basename "$(dirname "$WORK_ROOT")")" != "zzz.testset" ]]; then
-    echo "Run the workflow from zzz.testset/<population>." >&2
-    return 1 2>/dev/null || exit 1
+export SYSTEM="1O86"
+
+if [[ "$(basename "$(dirname "$WORK_ROOT")")" == "zzz.testset" ]]; then
+    export SWEEP_ROOT="$(dirname "$(dirname "$WORK_ROOT")")"
+    export TESTSET="$(basename "$WORK_ROOT")"
+else
+    export SWEEP_ROOT="$WORK_ROOT"
+    export TESTSET=""
+fi
+
+export BENCHMARK_ROOT="$SWEEP_ROOT"
+
+export TESTSETS="10k 50k 100k 250k 500k 1M"
+
+export SHARED_ASSETS="/gpfs/scratch/iamanor/Thesis_Projects/001_Similarity_Islands/010_Comprehensive_Test_23_12_2026_SMI"
+
+export EDS_DEV="$SI_ROOT/010_Similarity_Islands_with_EDS_Parameter_24_12_2026"
+
+export BUILD_ROOT="$EDS_DEV/zzz.build/eds_optimized"
+export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
+
+export EDS_REGRESSION="$EDS_DEV/zzz.validation/2ITY_eds"
+export EDS_REGRESSION_SUITE="$EDS_DEV/DOCK6-Similarity-Island-Regression-and-Benchmarking-Test-Suit"
+
+export REFERENCE_MANIFEST="$SI_ROOT/006_SMI_Serial_MPI40_Cutoff_Sweep_FMS_Fixed/zzz.inputs/experiment.json"
+
+export EDS_SETTING="yes"
+
+export PATH="/cm/shared/apps/slurm/current/bin:$PATH"
+
+export PARTITION="rn-long-40core"
+export WALLTIME="8-08:00:00"
+export CORES_PER_NODE=40
+export MPI_RANKS=40
+export CASE_TIMEOUT=716400
+
+export GCC_MODULE="gcc/13.2.0"
+export MPI_MODULE="mpich/gcc/3.4.2"
+export OMP_NUM_THREADS=1
+
+export ARRAY_TASKS=60
+export JOB_NAME="SMI_EDS_1O86"
+
+# Ten configurations per method, from restrictive to permissive.
+export HMS_CUTOFFS="-5 -4 -3 -2 -1 0 1 3 5 10"
+export TAN_CUTOFFS="1.0 0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1"
+export VOL_CUTOFFS="1.0 0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1"
+export FMS_CUTOFFS="0 1 2 3 4 5 7 10 15 20"
+export FPS_CARTESIAN_CUTOFFS="0 1 2 3 4 5 6 7 8 9"
+export FPS_MULTIGRID_CUTOFFS="0 1 2 3 4 5 6 7 8 9"
+
+if [[ -z "$TESTSET" ]]; then
+    export LOG_ROOT="$SWEEP_ROOT/zzz.logs"
+    export ANALYSIS_ROOT="$SWEEP_ROOT/zzz.analysis"
+
+    if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+        printf '%s\n' \
+            "System: $SYSTEM" \
+            "Testsets: $TESTSETS" \
+            "MPI ranks: $MPI_RANKS" \
+            "Partition: $PARTITION" \
+            "DOCK: $DOCK_BIN" \
+            "EDS: $EDS_SETTING" \
+            "Array tasks: $ARRAY_TASKS"
+    fi
+
+    return 0 2>/dev/null || exit 0
 fi
 
 case "$TESTSET" in
@@ -26,8 +87,6 @@ case "$TESTSET" in
         return 1 2>/dev/null || exit 1
         ;;
 esac
-
-export SYSTEM_DIR="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/001_Systems_Files/004_One_System/1O86"
 
 export DATASET_ROOT="/gpfs/projects/rizzo/iamanor/Systems_and_Library_Files/005_Clustering_Dataset"
 case "$TESTSET" in
@@ -45,34 +104,8 @@ esac
 export LIGAND_FILE="${SAMPLE_PREFIX}.mol2"
 export SAMPLE_METADATA="${SAMPLE_PREFIX}.sampling.json"
 
-# Native grid generation utilities.
-export DOCK_ROOT="$SI_ROOT/001_SMI_MPI_Integration/dock6_dev"
-
-# Scientifically validated Optimization III MPI executable.
-export BUILD_ROOT="$BENCHMARK_ROOT/zzz.build/rn_opt3"
-export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
-export BASELINE=""
-
-export PARAMETER_SOURCE="$SI_ROOT/002_SMI_MPI_Regression/DOCK6-Similarity-Island-Regression-and-Benchmarking/inputs/parameters"
-
-export SOURCE_VDW_FILE="$PARAMETER_SOURCE/vdw_AMBER_parm99.defn"
-export SOURCE_FLEX_FILE="$PARAMETER_SOURCE/flex.defn"
-export SOURCE_PH4_FILE="$PARAMETER_SOURCE/ph4.defn"
-export SOURCE_CHEM_FILE="$DOCK_ROOT/parameters/chem.defn"
-
-# Original receptor and scoring assets.
-export SOURCE_RECEPTOR="$SYSTEM_DIR/1O86.rec.clean.mol2"
-export SOURCE_BOX="$SYSTEM_DIR/box.pdb"
-export REFERENCE_LIGAND="$SYSTEM_DIR/1O86.lig.am1bcc.mol2"
-export ORIGINAL_GRID_PREFIX="$SYSTEM_DIR/1O86.rec"
-
-# MultiGrid generation: 19 selected residues and one remainder.
+# Reuse the existing validated MultiGrid assets.
 export MG_ROOT="$BENCHMARK_ROOT/zzz.multigrid"
-export MG_NUMBER_OF_GRIDS=20
-
-export GRID_SPACING=0.3
-export GRID_PARTITION="rn-long-40core"
-export GRID_WALLTIME="2-00:00:00"
 
 # Generated and validated inputs for the clustering benchmark.
 export REFERENCE_INPUTS="$MG_ROOT/inputs"
@@ -90,26 +123,6 @@ export PH4_FILE="$REFERENCE_INPUTS/ph4.defn"
 export MG_COMPONENTS="$MG_ROOT/components.json"
 export MG_HBMAP="$MG_ROOT/hbond_map.tsv"
 export MG_GRID_DIR="$MG_ROOT/grids"
-
-# Slurm requests are centralized here, not duplicated in the job script.
-export JOB_NAME="SMI_RN_1O86_${POPULATION}_MPI40"
-export PARTITION="rn-long-40core"
-export WALLTIME="8-08:00:00"
-export CORES_PER_NODE=40
-export MPI_RANKS=40
-export MAX_NODES=6
-export CASE_TIMEOUT=716400
-export GCC_MODULE="gcc/13.2.0"
-export MPI_MODULE="mpich/gcc/3.4.2"
-export OMP_NUM_THREADS=1
-
-# Ten configurations per method, from restrictive to permissive.
-export HMS_CUTOFFS="-5 -3 -2 -1 0 1 3 5 10 20"
-export TAN_CUTOFFS="1.0 0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1"
-export VOL_CUTOFFS="1.0 0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1"
-export FMS_CUTOFFS="0 1 2 3 4 5 7 10 15 20"
-export FPS_CARTESIAN_CUTOFFS="0 1 2 3 4 5 6 7 8 9"
-export FPS_MULTIGRID_CUTOFFS="0 1 2 3 4 5 6 7 8 9"
 
 # Common DOCK Analysis and grid-ranking parameters.
 export DOCK_COMMON_PARAMETERS="$(cat <<'PARAMETERS'

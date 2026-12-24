@@ -8,19 +8,17 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parent
 
-TESTSETS = (
-    "250k",
-    "500k",
-    "1M",
-)
+TESTSETS = subprocess.check_output(
+    ["bash", "-c",
+     'source "$1" && printf "%s" "$TESTSETS"',
+     "bash", str(ROOT / "000.configuration.sh")],
+    text=True
+).split()
 
 SCRIPTS = (
     "000.configuration.sh",
-    "000.prepare_multigrid.py",
-    "000.generate_multigrid.slurm",
     "001.prepare_benchmark.py",
     "002.run_benchmark.slurm",
-    "003.submit.sh",
     "004.check_results.py",
     "005.analyze_results.py",
 )
@@ -33,13 +31,6 @@ for script in SCRIPTS:
 for name in TESTSETS:
 
     directory = ROOT / "zzz.testset" / name
-
-    if (
-        (directory / "zzz.inputs/experiment.json").exists()
-        or (directory / "zzz.logs/submission.txt").exists()
-        or (directory / "zzz.results").exists()
-    ):
-        raise RuntimeError(f"Experiment already prepared: {name}")
 
     for script in SCRIPTS:
 
@@ -74,5 +65,5 @@ for name in TESTSETS:
     print(f"PASS: Testset prepared: {name}")
 
 print()
-print("PASS: All three independent RN MPI workflows prepared.")
+print("PASS: All six independent RN MPI workflows prepared.")
 

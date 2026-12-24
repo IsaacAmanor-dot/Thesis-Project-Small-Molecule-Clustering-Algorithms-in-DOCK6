@@ -76,9 +76,11 @@ def prepare():
         verify()
         return
 
-    ranks, cores, nodes = map(int, (c["MPI_RANKS"],
-                                   c["CORES_PER_NODE"], c["MAX_NODES"]))
-    if not (1 <= ranks <= cores and 1 <= nodes <= 7 and int(c["CASE_TIMEOUT"]) > 0):
+    ranks, cores = map(int, (
+        c["MPI_RANKS"], c["CORES_PER_NODE"]
+    ))
+
+    if not (1 <= ranks <= cores and int(c["CASE_TIMEOUT"]) > 0):
         raise RuntimeError("Invalid MPI or node allocation.")
 
     for key in ("INPUT_ROOT", "EXEC_ROOT", "LOG_ROOT",
@@ -89,7 +91,7 @@ def prepare():
     if not Path(c["SOURCE_MANIFEST"]).is_file():
         raise RuntimeError(
             "MultiGrid preparation incomplete. "
-            "Run the grid generation workflow first."
+            "The existing validated scoring-grid assets are required."
         )
 
     # Validate that this is the full ordered molecular population.
@@ -138,8 +140,10 @@ def prepare():
 
     binary_checksum = assets["zzz.executables/dock6.mpi"]
 
-    if binary_checksum != "0a24abc24220d005bb34f5cd86421af61734844642a77de1a6a43437e56dd91f":
-        raise RuntimeError("Incorrect Optimization III executable.")
+    if b"similarity_island_use_early_descriptor_screening" not in (
+        ROOT / "zzz.executables/dock6.mpi"
+    ).read_bytes():
+        raise RuntimeError("MPI executable does not contain EDS support.")
 
     sampling = json.loads(
         Path(c["SAMPLE_METADATA"]).read_text()
@@ -160,9 +164,7 @@ def prepare():
     ]
 
     if expected_binary != [binary_checksum]:
-        raise RuntimeError("Corrected binary checksum mismatch.")
-    if c["BASELINE"]:
-        snapshot(c["BASELINE"], "zzz.executables/dock6.baseline")
+        raise RuntimeError("EDS MPI executable checksum mismatch.")
 
     for key, name in [
         ("RECEPTOR_FILE", "receptor.mol2"), ("BOX_FILE", "box.pdb"),
@@ -234,6 +236,11 @@ def prepare():
             })
             p["similarity_island_scoring_type"] = metric
             p[f"similarity_island_{metric}_cutoff"] = value
+
+            if metric in ("hms", "fms"):
+                p["similarity_island_use_early_descriptor_screening"] = (
+                    c["EDS_SETTING"]
+                )
             if "FMS" in metrics:
                 p["pharmacophore_defn_file"] = rel("zzz.inputs/parameters/ph4.defn")
             if "FPS" in metrics:
@@ -263,11 +270,9 @@ def prepare():
     source_commit = release["source_commit"]
 
     if (
-        source_commit != "a83caeef60002a9671d1d769157553ebc2ec8f63"
-        or release["binary_sha256"] != binary_checksum
-        or release["scientific_identity"] != "PASS"
-        or release["regression_calculations"] != 140
-        or release["regression_mpi_calculations"] != 70
+        release["binary_sha256"] != binary_checksum
+        or release["eds_setting"] != "yes"
+        or release["expected_regression_calculations"] != 280
     ):
         raise RuntimeError("Invalid production release provenance.")
 
@@ -276,6 +281,7 @@ def prepare():
 
     manifest = {
         "source_commit_at_preparation": source_commit,
+        "eds_setting": c["EDS_SETTING"],
         "system": c["SYSTEM"], "population": population, "ranks": ranks,
         "case_timeout": int(c["CASE_TIMEOUT"]), "ligand": ligand,
         "binary": "zzz.executables/dock6.mpi",

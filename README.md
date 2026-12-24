@@ -1,137 +1,186 @@
-# Small-Molecule Clustering Algorithms in DOCK6
+# Similarity Island Parameter Sweep in DOCK6
 
-## Comprehensive Similarity Island MPI Benchmarking
+## Objective
 
-This workflow evaluates the computational scalability, memory
-consumption, runtime, and clustering behavior of six Similarity
-Island methods implemented in DOCK6.
-
-The experiment uses the scientifically validated Optimization III
-MPI implementation.
+Evaluate the computational scalability, clustering behavior,
+similarity distributions, and runtime of six Similarity Island
+clustering methods using the EDS-enabled MPI implementation.
 
 ## Experimental configuration
 
 - Receptor system: 1O86
-- Original molecular population: 2,447,319
-- Molecular populations: 250k, 500k, and 1M
-- MPI ranks per calculation: 40
-- Clustering methods: 6
+- Original molecular library: 2,447,319 molecules
+- Populations: 10k, 50k, 100k, 250k, 500k, and 1M
+- MPI ranks: 40
+- Methods: 6
 - Cutoffs per method: 10
 - Calculations per population: 60
-- Total calculations: 180
+- Total calculations: 360
 - MultiGrid components: 20
 
-## Clustering methods
+Multi-descriptor and Non-MPI calculations are excluded from this
+large-scale parameter sweep.
 
-1. HMS Islands
-2. Tanimoto Islands
-3. Volume Overlap Islands
-4. FMS Islands
-5. Cartesian FPS Islands
-6. MultiGrid FPS Islands
+## Parameter sweep
 
-Multi-descriptor and Non-MPI calculations are excluded from
-this large-scale benchmark.
+| Method | Cutoffs |
+|---|---|
+| HMS | -5, -4, -3, -2, -1, 0, 1, 3, 5, 10 |
+| TAN | 1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1 |
+| VOL | 1.0, 0.9, 0.8, 0.7, 0.6, 0.5, 0.4, 0.3, 0.2, 0.1 |
+| FMS | 0, 1, 2, 3, 4, 5, 7, 10, 15, 20 |
+| Cartesian FPS | 0 through 9 |
+| MultiGrid FPS | 0 through 9 |
 
-## Molecular sampling
+Early Descriptor Screening (EDS) is enabled for HMS and FMS:
 
-Molecular populations are sampled without replacement while
-preserving the original molecular order and DOCK annotations.
+    similarity_island_use_early_descriptor_screening yes
 
-The existing 100k and 500k datasets are retained unchanged.
-Additional molecular populations are constructed through nested
-random sampling.
+The EDS parameter is omitted for TAN, VOL, Cartesian FPS, and
+MultiGrid FPS.
+
+## Molecular datasets and scoring grids
+
+The workflow reuses the molecular samples and validated scoring
+grids from the original comprehensive benchmark.
+
+The existing nested molecular samples are preserved:
 
     10k ⊂ 50k ⊂ 100k ⊂ 250k ⊂ 500k ⊂ 1M
 
-Sampling metadata contains the random seeds, original record
-indices, molecular populations, and SHA256 checksums.
+Sampling metadata and SHA256 checksums are verified before
+individual testset inputs are prepared.
 
-## Workflow preparation
+No molecular resampling or scoring-grid regeneration is performed.
 
-Prepare the independent testset workflows:
+## Production executable
 
-    python3 000.prepare_testsets.py
+The MPI executable is obtained exclusively from:
 
-Reuse the existing molecular samples and validated scoring grids from the original comprehensive benchmark.
+    /gpfs/projects/rizzo/iamanor/DOCK6_Development/Similarity_Island/010_Similarity_Islands_with_EDS_Parameter_24_12_2026/zzz.build/eds_optimized/executables/dock6.mpi
 
-Each testset contains its own frozen inputs, executable snapshot,
-Slurm submission records, results, and analysis.
+No additional compilation is required.
 
-The canonical workflow scripts remain in the repository root.
-Validated MultiGrid assets are shared across all testsets.
+Each testset receives a byte-identical executable snapshot verified
+against the production build checksum.
 
-## Input generation and submission
+Executable provenance, source state at preparation, regression
+requirements, and experiment configuration are recorded in the
+generated zzz.comprehensive_experiment.json file.
 
-Enter the selected molecular testset:
+## Scientific validation
 
-    cd zzz.testset/250k
+The release gate requires all 280 EDS regression calculations for
+the 5,282-molecule 2ITY dataset to pass.
 
-Prepare and verify the 60 clustering configurations:
+These comprise 140 EDS ON and 140 EDS OFF calculations, with
+Non-MPI and MPI-40 execution.
 
-    python3 001.prepare_benchmark.py
-    python3 001.prepare_benchmark.py --verify
+The comprehensive sweep can be submitted while regression is
+running. Slurm releases the dependent array only after successful
+regression completion. Each array task also verifies the release
+gate before performing clustering.
 
-Submit the MultiGrid FPS feasibility pilot:
+The revised HMS cutoff of -4 is included in this parameter sweep
+but was not part of the historical cutoff regression.
 
-    bash 003.submit.sh --pilot
+## Slurm configuration
 
-After scientific validation of the pilot, submit the remaining
-59 calculations:
+- Partition: rn-long-40core
+- Nodes per array task: 1
+- MPI ranks per calculation: 40
+- Node allocation: exclusive
+- Memory allocation: all available node memory
+- Walltime per array task: 8 days and 8 hours
+- Array tasks: 60
+- Total calculations: 360
 
-    bash 003.submit.sh --production
+Each array task processes one method/cutoff combination across
+all six populations sequentially.
 
-## Monitoring and analysis
+Slurm manages concurrency without an artificial array-task limit,
+subject to cluster resource availability and accounting policies.
 
-    python3 004.check_results.py
-    python3 005.analyze_results.py
+The six calculations in an array task share its walltime allowance.
 
-Performance measurements include complete walltime, clustering
-time, computational workload, island statistics, and molecular
-similarity distributions.
+## Preparation and submission
 
-Memory consumption can be obtained from Slurm accounting for
-individual array tasks.
+All paths, cutoffs, populations, and Slurm settings are defined in
+000.configuration.sh.
+
+To prepare inputs without submitting:
+
+    bash 003.submit.sh --prepare
+
+To prepare, validate, and submit all 360 calculations:
+
+    bash 003.submit.sh
+
+The submission script verifies the executable, scoring grids,
+molecular samples, generated inputs, and EDS parameter settings.
+
+A single Slurm job array is submitted. No separate pilot or
+population-specific production submission is required.
+
+## Progress monitoring
+
+    python3 004.check_comprehensive.py
+
+For continuous monitoring:
+
+    watch -n 60 python3 004.check_comprehensive.py
+
+The progress report includes molecular populations, clustering
+methods, cutoff configurations, and running calculations.
+
+## Analysis
+
+Run the analysis for each molecular population:
+
+    for TESTSET in 10k 50k 100k 250k 500k 1M; do
+        (
+            cd "zzz.testset/$TESTSET"
+            python3 005.analyze_results.py
+        )
+    done
+
+The existing clustering statistics, runtime, workload, similarity,
+and memory analysis routines are retained.
+
+Slurm memory statistics are array-task measurements across the
+sequential calculations and should not be interpreted as isolated
+per-population peak memory measurements.
 
 ## Directory structure
 
+    000.configuration.sh
+    000.prepare_testsets.py
+    001.prepare_benchmark.py
+    002.run_benchmark.slurm
+    002.run_sweep.slurm
+    003.verify_eds.py
+    003.submit.sh
+    004.check_comprehensive.py
+    004.check_results.py
+    005.analyze_results.py
+    README.md
+    zzz.comprehensive_experiment.json
     zzz.datasets/
     zzz.multigrid/
+    zzz.logs/
     zzz.testset/
+        10k/
+        50k/
+        100k/
         250k/
         500k/
         1M/
 
-Generated molecular datasets, scoring grids, executable snapshots,
-logs, results, and analysis files are excluded from Git.
+Each testset contains its own frozen inputs, executable snapshot,
+logs, results, and analysis.
 
-Large-scale calculations are performed in scratch storage.
-Permanent source code and validated executable builds are
-maintained in project storage.
+Generated datasets, scoring grids, executables, provenance,
+calculation results, and figures are excluded from Git.
 
-## Scientific validation
-
-The selected MPI executable passed the complete 2ITY regression
-benchmark containing 5,282 molecules and 140 scientifically
-validated calculations, including 70 MPI calculations.
-
-The production source commit, executable SHA256 checksum, and
-regression provenance are recorded in:
-
-    zzz.comprehensive_experiment.json
-
-This experiment evaluates large-scale MPI performance. It does
-not independently establish serial/MPI equivalence at every
-molecular population.
-
-## RN hardware benchmark
-
-- Partition: rn-long-40core
-- Walltime: 8 days and 8 hours
-- Exclusive allocation of one node per calculation
-- All available node memory
-- Array concurrency managed by Slurm
-
-The RN-compiled MPI executable is byte-identical to the
-previously validated Opt-III executable. Molecular samples,
-scoring grids, and clustering configurations remain unchanged.
+The production source code and executable remain in project
+storage. Large-scale calculations are performed in scratch.
