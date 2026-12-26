@@ -30,7 +30,22 @@ plt.rcParams.update({
 
 ROOT = Path(__file__).resolve().parent
 ANALYSIS = ROOT / "zzz.analysis"
-MANIFEST = json.loads((ROOT / "zzz.inputs/experiment.json").read_text())
+MANIFEST_PATH = ROOT / "zzz.inputs/experiment.json"
+
+if not MANIFEST_PATH.is_file():
+    print()
+    print("005.analyze_results.py is a per-testset script; no manifest at")
+    print(f"  {MANIFEST_PATH}")
+    print()
+    print("Run it from inside one population directory, for example")
+    print(f"  cd {ROOT}/zzz.testset/1M && python3 005.analyze_results.py")
+    print()
+    print("For all populations at once, from the sweep root, run")
+    print("  python3 005.analyze_comprehensive.py")
+    print()
+    raise SystemExit(1)
+
+MANIFEST = json.loads(MANIFEST_PATH.read_text())
 
 
 def write_csv(name, columns, rows):
@@ -73,7 +88,7 @@ def timing_statistics(path):
 
     for key, label in PHASES.items():
         matches = re.findall(
-            rf"SMI timing {label}:\\s*([0-9.eE+-]+)\\s*seconds",
+            rf"SMI timing {label}:\s*([0-9.eE+-]+)\s*seconds",
             log
         )
         result[key] = float(matches[-1]) if matches else None
@@ -90,7 +105,7 @@ def timing_statistics(path):
     )
 
     elapsed = re.findall(
-        r"Total elapsed time:\\s*([0-9.eE+-]+)\\s*seconds",
+        r"Total elapsed time:\s*([0-9.eE+-]+)\s*seconds",
         log
     )
 
@@ -99,7 +114,7 @@ def timing_statistics(path):
     )
 
     memory = re.findall(
-        r"Physical memory used for this process:\\s*(\\d+)\\s*kilobytes",
+        r"Physical memory used for this process:\s*(\d+)\s*kilobytes",
         log
     )
 
@@ -108,10 +123,10 @@ def timing_statistics(path):
     )
 
     ranks = re.findall(
-        r"SMI MPI timing rank (\\d+):\\s*"
-        r"evaluate=([0-9.eE+-]+)\\s+"
-        r"exchange=([0-9.eE+-]+)\\s+"
-        r"head_reload=([0-9.eE+-]+)\\s*seconds",
+        r"SMI MPI timing rank (\d+):\s*"
+        r"evaluate=([0-9.eE+-]+)\s+"
+        r"exchange=([0-9.eE+-]+)\s+"
+        r"head_reload=([0-9.eE+-]+)\s*seconds",
         log
     )
 

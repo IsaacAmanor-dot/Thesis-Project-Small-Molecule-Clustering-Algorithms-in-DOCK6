@@ -119,6 +119,16 @@ def collect(case, manifest):
 
 
 def report():
+    if not MANIFEST.is_file():
+        name = Path(__file__).name
+        raise SystemExit(
+            f"\n{name} is a per-testset script; no manifest at\n"
+            f"  {MANIFEST}\n\n"
+            "Run it from inside one population directory, for example\n"
+            f"  cd {ROOT / 'zzz.testset' / '1M'} && python3 {name}\n\n"
+            "For all populations at once, from the sweep root, run\n"
+            "  python3 004.check_comprehensive.py\n"
+        )
     manifest = json.loads(MANIFEST.read_text())
     jobs = {}
     try:
