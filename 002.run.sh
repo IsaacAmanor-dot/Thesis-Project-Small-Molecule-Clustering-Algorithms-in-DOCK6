@@ -57,5 +57,5 @@ printf '%s\n' "$JOB_ID" > zzz.logs/submission.txt
 
 echo "Submitted: $JOB_ID"
 echo "Array tasks: 60"
-echo "Calculations: 600"
+echo "Calculations: 540"
 echo "Maximum concurrent nodes: 8"

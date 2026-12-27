@@ -12,6 +12,10 @@ from datetime import datetime
 import json
 import os
 import subprocess
+import sys
+
+sys.path.insert(0, "zzz.scripts")
+from sweep import SIZES, PAIRED, NCASES, NPAIRS, eds_settings
 
 plan = json.loads(
     Path("zzz.inputs/experiment.json").read_text()
@@ -30,7 +34,7 @@ for group, line in enumerate(
 
         mapping[task] = group
 
-assert sorted(mapping) == list(range(1, 601))
+assert sorted(mapping) == list(range(1, NCASES + 1))
 
 receipt = Path("zzz.logs/submission.txt")
 
@@ -66,9 +70,7 @@ except (OSError, subprocess.CalledProcessError):
 
     available = False
 
-populations = [
-    "10k", "50k", "100k", "500k", "1M"
-]
+populations = list(SIZES)
 
 methods = [
     "HMS_Islands",
@@ -209,7 +211,7 @@ for case in plan["cases"]:
 print()
 print("COMPREHENSIVE MPI EDS PARAMETER SWEEP")
 print()
-print("System: 1O86 | MPI ranks: 40 | Calculations: 600")
+print(f"System: 1O86 | MPI ranks: 40 | Calculations: {NCASES}")
 print(f"Array job: {job or 'Not submitted'}")
 print("Array tasks: 60 | Maximum concurrent nodes: 8")
 print()
@@ -242,12 +244,13 @@ for population in populations:
     on = completed[population, "yes"]
     off = completed[population, "no"]
 
-    progress = 100 * counts["D"] / 120
+    progress = 100 * counts["D"] / (60 * len(eds_settings(population)))
+    off_label = f"{off}/60" if population in PAIRED else "N/A"
 
     print(
         f"{population:<12}"
         f'{str(on) + "/60":>9}'
-        f'{str(off) + "/60":>9}'
+        f"{off_label:>9}"
         f"{counts['D']:>7}"
         f"{counts['R']:>9}"
         f"{counts['W']:>9}"
@@ -273,8 +276,8 @@ off = sum(
 
 print(
     f"{'TOTAL':<12}"
-    f'{str(on) + "/300":>9}'
-    f'{str(off) + "/300":>9}'
+    f'{str(on) + "/" + str(60*len(SIZES)):>9}'
+    f'{str(off) + "/" + str(NPAIRS):>9}'
     f"{total['D']:>7}"
     f"{total['R']:>9}"
     f"{total['W']:>9}"
@@ -283,7 +286,7 @@ print(
     f"{total['I']:>9}"
     f"{total['M']:>9}"
     f"{total['?']:>9}"
-    f"{100 * total['D'] / 600:>10.1f}%"
+    f"{100 * total['D'] / NCASES:>10.1f}%"
 )
 
 # Paired EDS cutoff tables.
@@ -295,7 +298,7 @@ print("Each cell: cutoff:EDS ON/EDS OFF")
 print()
 print("D = Done       R = Running    W = Waiting")
 print("A = Ready      F = Failed     I = Incomplete")
-print("M = Missing    ? = Unknown")
+print("M = Missing    ? = Unknown    - = Not scheduled")
 
 for population in populations:
 
@@ -322,7 +325,7 @@ for population in populations:
         values = states[population, method]
 
         cells = [
-            f"{cutoff}:{status['yes']}/{status['no']}"
+            f"{cutoff}:{status['yes']}/{status.get('no', '-')}"
             for cutoff, status in values.items()
         ]
 
@@ -332,11 +335,12 @@ for population in populations:
         )
 
         off = sum(
-            status["no"] == "D"
+            status.get("no") == "D"
             for status in values.values()
         )
 
-        progress = 100 * (on + off) / 20
+        progress = 100 * (on + off) / (10 * len(eds_settings(population)))
+        off_label = f"{off}/10" if population in PAIRED else "N/A"
 
         print(
             f"{method:<30}"
@@ -345,7 +349,7 @@ for population in populations:
                 for cell in cells
             )
             + f'{str(on) + "/10":>9}'
-            + f'{str(off) + "/10":>10}'
+            + f"{off_label:>10}"
             + f"{progress:>9.1f}%"
         )
 

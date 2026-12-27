@@ -24,11 +24,21 @@ PLAN = ROOT / "zzz.inputs/experiment.json"
 
 SIZES = {
     "10k": 10000,
+    "25k": 25000,
     "50k": 50000,
     "100k": 100000,
     "500k": 500000,
     "1M": 1000000,
 }
+
+PAIRED = ("10k", "25k", "50k")
+NCASES = 60 * (len(SIZES) + len(PAIRED))
+NPAIRS = 60 * len(PAIRED)
+
+
+def eds_settings(name):
+    return ("yes", "no") if name in PAIRED else ("yes",)
+
 
 PARAM = "similarity_island_use_early_descriptor_screening"
 
@@ -303,6 +313,184 @@ def gate(binary_sha):
     )
 
 
+
+def generate_25k(parent, manifest, sample10, sample50, base):
+    """Select 25k from 50k while preserving the verified 10k subset."""
+
+    import mmap
+    import random
+
+    source = parent / manifest["ligand"]
+
+    require(
+        digest(source) == sample50["sample_sha256"]
+        == manifest["assets"][manifest["ligand"]],
+        "50k source checksum mismatch."
+    )
+
+    small = set(sample10["selected_record_indices_1_based"])
+    large = sample50["selected_record_indices_1_based"]
+
+    require(
+        sample10["source_sha256"] == sample50["source_sha256"]
+        and len(small) == 10000
+        and len(large) == len(set(large)) == 50000
+        and large == sorted(large)
+        and small <= set(large),
+        "Invalid nested sampling provenance."
+    )
+
+    seed = 20261227
+
+    selected = small | set(
+        random.Random(seed).sample(
+            sorted(set(large) - small), 15000
+        )
+    )
+
+    ligand = base / "zzz.inputs/All_DN_Generated_random_25k.mol2"
+    metadata_path = base / "zzz.inputs/sampling.json"
+
+    target = ROOT / ligand
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    tmp = target.with_suffix(".mol2.tmp")
+
+    marker = b"@<TRIPOS>MOLECULE"
+    before = signature(source)
+
+    h10 = hashlib.sha256()
+    h25 = hashlib.sha256()
+
+    count10 = count25 = 0
+
+    def header_start(mm, position):
+        # Preserve the original MOL2 record boundaries and annotations.
+        start = position
+
+        while start > 0:
+            end = start - 1
+            previous = mm.rfind(b"\n", 0, end) + 1
+
+            line = mm[previous:end].strip()
+
+            if line and not line.startswith(b"#"):
+                break
+
+            start = previous
+
+        return start
+
+    try:
+        with source.open("rb") as inp, mmap.mmap(
+            inp.fileno(), 0, access=mmap.ACCESS_READ
+        ) as mm, tmp.open("xb") as out:
+
+            boundaries = []
+            position = 0
+
+            while True:
+                p = mm.find(marker, position)
+
+                if p < 0:
+                    break
+
+                position = p + len(marker)
+
+                if (p and mm[p-1] != 10) or \
+                    mm[position:position+1] not in (
+                        b"\n", b"\r", b""
+                    ):
+                    continue
+
+                boundaries.append(header_start(mm, p))
+
+            require(
+                len(boundaries) == len(large),
+                "Wrong 50k MOL2 record count."
+            )
+
+            boundaries.append(len(mm))
+
+            for i, original_index in enumerate(large):
+
+                if original_index not in selected:
+                    continue
+
+                record = mm[boundaries[i]:boundaries[i+1]]
+
+                if original_index in small:
+                    h10.update(record)
+                    count10 += 1
+
+                out.write(record)
+                h25.update(record)
+
+                count25 += 1
+
+        require(
+            signature(source) == before,
+            "Parent library changed."
+        )
+
+        require(
+            count10 == 10000
+            and h10.hexdigest() == sample10["sample_sha256"],
+            "Failed to reconstruct the exact historical 10k sample."
+        )
+
+        require(
+            count25 == 25000
+            and digest(tmp) == h25.hexdigest(),
+            "25k sample verification failed."
+        )
+
+        if target.exists():
+            require(
+                digest(target) == h25.hexdigest(),
+                "Existing 25k sample differs."
+            )
+        else:
+            tmp.chmod(0o444)
+            tmp.replace(target)
+
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+    metadata = {
+        **sample50,
+        "sample": str(target),
+        "sample_population": 25000,
+        "sample_sha256": h25.hexdigest(),
+        "random_seed": seed,
+        "parent_population": 50000,
+        "parent_sample_sha256": sample50["sample_sha256"],
+        "additional_population": 15000,
+        "selection_method":
+            "10k_plus_uniform_subset_of_50k_excluding_10k",
+        "selection":
+            "10k_plus_uniform_subset_of_50k_excluding_10k",
+        "original_relative_order_preserved": True,
+        "selected_record_indices_1_based": sorted(selected),
+    }
+
+    meta = ROOT / metadata_path
+
+    if meta.exists():
+        require(
+            read(meta) == metadata,
+            "Existing 25k metadata differs."
+        )
+    else:
+        write_json(meta, metadata)
+        meta.chmod(0o444)
+
+    print("PASS: Exact 10k sample reconstructed; nested 25k generated.")
+
+    return ligand, metadata_path, metadata
+
+
 def prepare():
 
     if PLAN.exists():
@@ -312,6 +500,7 @@ def prepare():
     require(
         os.environ["SYSTEM"] == "1O86"
         and os.environ["TESTSETS"].split() == list(SIZES)
+        and os.environ["PAIRED_TESTSETS"].split() == list(PAIRED)
         and int(os.environ["MPI_RANKS"]) == 40,
         "Unexpected experiment design."
     )
@@ -346,13 +535,14 @@ def prepare():
 
     for name in SIZES:
 
-        folder = old / "zzz.testset" / name
+        parent_name = "50k" if name == "25k" else name
+        folder = old / "zzz.testset" / parent_name
 
         m = read(folder / "zzz.inputs/experiment.json")
 
         require(
             m["system"] == "1O86"
-            and m["population"] == SIZES[name]
+            and m["population"] == SIZES[parent_name]
             and m["ranks"] == 40
             and len(m["cases"]) == 60,
             f"Invalid historical manifest: {name}"
@@ -363,7 +553,7 @@ def prepare():
         sample = read(folder / "zzz.inputs/sampling.json")
 
         require(
-            sample["sample_population"] == SIZES[name]
+            sample["sample_population"] == SIZES[parent_name]
             and sample["sample_sha256"] == m["assets"][m["ligand"]]
             and sample["original_relative_order_preserved"],
             f"Invalid molecular sample: {name}"
@@ -376,7 +566,7 @@ def prepare():
             p = folder / case["directory"] / "islands_clustered.mol2"
 
             if p.is_file():
-                output_bytes += 2 * p.stat().st_size
+                output_bytes += len(eds_settings(name)) * p.stat().st_size
 
     print(
         f"Estimated new MOL2 output: "
@@ -452,13 +642,26 @@ def prepare():
 
         m = manifests[name]
 
-        source = old / "zzz.testset" / name
+        source = old / "zzz.testset" / ("50k" if name == "25k" else name)
 
         base = Path("zzz.testset") / name
 
         ligand = base / m["ligand"]
 
         files = []
+
+        if name == "25k":
+            ligand, sample_path, metadata[name] = generate_25k(
+                source, m, metadata["10k"], metadata["50k"], base
+            )
+
+            for generated in (ligand, sample_path):
+                assets[str(generated)] = {
+                    "sha256": digest(ROOT / generated),
+                    "signature": signature(ROOT / generated),
+                }
+
+                files.append(str(generated))
 
         for rel, checksum in m["assets"].items():
 
@@ -471,6 +674,11 @@ def prepare():
                 not p.is_absolute() and ".." not in p.parts,
                 f"Invalid frozen asset: {p}"
             )
+
+            if name == "25k" and p in (
+                Path(m["ligand"]), Path("zzz.inputs/sampling.json")
+            ):
+                continue
 
             snapshot(source / p, base / p, checksum)
 
@@ -518,7 +726,7 @@ def prepare():
 
                 params.pop(PARAM, None)
 
-                for setting in ("yes", "no"):
+                for setting in eds_settings(name):
 
                     mode = (
                         "EDS_ON" if setting == "yes"
@@ -551,7 +759,10 @@ def prepare():
                                 f"Unexpected input: {value}"
                             )
 
-                            target = base / relative
+                            target = (
+                                ligand if relative == Path(m["ligand"])
+                                else base / relative
+                            )
 
                             require(
                                 str(target) in assets
@@ -610,7 +821,7 @@ def prepare():
                         "metrics": scores,
                     })
 
-        print(f"PASS: {name}: 120 calculations prepared.")
+        print(f"PASS: {name}: {60 * len(eds_settings(name))} calculations prepared.")
 
     previous = set()
 
@@ -649,8 +860,8 @@ def prepare():
         case["task"] = task
 
     require(
-        len(cases) == 600
-        and len({c["directory"] for c in cases}) == 600,
+        len(cases) == NCASES
+        and len({c["directory"] for c in cases}) == NCASES,
         "Invalid experiment size."
     )
 
@@ -666,12 +877,13 @@ def prepare():
         "regression": regression,
         "assets": assets,
         "populations": populations,
+        "paired_testsets": list(PAIRED),
         "cases": cases,
         "case_timeout": int(os.environ["CASE_TIMEOUT"]),
     })
 
-    print("PASS: Five nested molecular populations preserved.")
-    print("PASS: 600 independent calculations prepared.")
+    print("PASS: Six nested molecular populations preserved.")
+    print(f"PASS: {NCASES} calculations and {NPAIRS} matched pairs prepared.")
 
 
 def verify(full=False, task=None):
@@ -685,9 +897,12 @@ def verify(full=False, task=None):
     )
 
     require(
-        len(plan["cases"]) == 600
+        len(plan["cases"]) == NCASES
         and [c["task"] for c in plan["cases"]]
-            == list(range(1, 601)),
+            == list(range(1, NCASES + 1))
+        and plan["paired_testsets"] == list(PAIRED)
+        and Counter((c["testset"], c["eds_setting"]) for c in plan["cases"])
+            == Counter({(p, e): 60 for p in SIZES for e in eds_settings(p)}),
         "Invalid array mapping."
     )
 
@@ -726,7 +941,7 @@ def verify(full=False, task=None):
 def run(task):
 
     require(
-        1 <= task <= 600
+        1 <= task <= NCASES
         and len(os.sched_getaffinity(0)) >= 40,
         "Incorrect CPU allocation or task identifier."
     )
@@ -863,133 +1078,10 @@ def run(task):
 
 
 def report():
-
-    plan = read(PLAN)
-
-    receipt = ROOT / "zzz.logs/submission.txt"
-
-    job = (
-        receipt.read_text().strip().split(";")[0]
-        if receipt.exists() else ""
+    subprocess.run(
+        ["bash", str(ROOT / "003.live_performance_check.sh")],
+        cwd=ROOT, check=True
     )
-
-    jobs = {}
-    available = False
-
-    if job:
-
-        try:
-
-            text = subprocess.check_output(
-                [
-                    "squeue", "-h", "-r", "-u",
-                    os.environ["USER"], "-o", "%i|%T"
-                ],
-                text=True,
-                stderr=subprocess.DEVNULL
-            )
-
-            jobs = dict(
-                line.split("|", 1)
-                for line in text.splitlines()
-            )
-
-            available = True
-
-        except (OSError, subprocess.CalledProcessError):
-            pass
-
-    total = Counter()
-
-    symbols = {
-        "completed": "D",
-        "running": "R",
-        "waiting": "W",
-        "ready": "A",
-        "failed": "F",
-        "incomplete": "I",
-    }
-
-    print("1O86 | MPI-40 | EDS ON/OFF | 600 calculations")
-
-    for name in SIZES:
-
-        for setting in ("yes", "no"):
-
-            counts = Counter()
-            methods = {}
-
-            print()
-            print(f"TESTSET: {name} | EDS: {setting.upper()}")
-
-            for case in plan["cases"]:
-
-                if (
-                    case["testset"],
-                    case["eds_setting"]
-                ) != (name, setting):
-                    continue
-
-                folder = ROOT / case["directory"]
-                file = folder / "statistics.json"
-
-                data = read(file) if file.exists() else {}
-
-                state = data.get("status", "ready")
-
-                task_state = jobs.get(
-                    f"{job}_{case['task']}"
-                )
-
-                if state == "running" and available and not task_state:
-
-                    state = "incomplete"
-
-                elif state == "completed" and not (
-                    folder / "islands_clustered.mol2"
-                ).is_file():
-
-                    state = "incomplete"
-
-                elif state == "ready" and task_state:
-
-                    state = "waiting"
-
-                counts[state] += 1
-
-                methods.setdefault(case["method"], []).append(
-                    f"{case['cutoff']}:{symbols[state]}"
-                )
-
-            for method, states in methods.items():
-
-                print(
-                    f"{method:<30}" + "".join(
-                        f"{state:>9}" for state in states
-                    )
-                )
-
-            print(
-                f"Completed: {counts['completed']}/60"
-                f" | Running: {counts['running']}"
-                f" | Waiting: {counts['waiting']}"
-                f" | Failed: {counts['failed']}"
-                f" | Incomplete: {counts['incomplete']}"
-            )
-
-            total.update(counts)
-
-    print()
-    print("D=Done R=Running W=Waiting A=Ready F=Failed I=Incomplete")
-
-    print(
-        f"Overall: {total['completed']}/600 "
-        f"({100 * total['completed']/600:.2f}%)"
-    )
-
-    if job and not available:
-
-        print("Scheduler unavailable; running states are unverified.")
 
 
 if __name__ == "__main__":

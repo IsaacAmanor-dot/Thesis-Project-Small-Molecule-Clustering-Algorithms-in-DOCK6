@@ -10,7 +10,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from sweep import ROOT, METHODS, SIZES, read, require, verify
+from sweep import ROOT, METHODS, SIZES, PAIRED, NCASES, NPAIRS, read, require, verify
 
 PHASES = {
     "input_preparation_seconds": "input preparation",
@@ -264,7 +264,7 @@ def main(preliminary=False, same_node=False):
 
     for (pop, method, name), pair in pairs.items():
 
-        if set(pair) != {"yes", "no"}:
+        if pop not in PAIRED or set(pair) != {"yes", "no"}:
             continue
 
         on, off = pair["yes"], pair["no"]
@@ -331,20 +331,20 @@ def main(preliminary=False, same_node=False):
         and (not same_node or r["same_node"])
     ]
 
-    print(f"Validated calculations: {len(rows)}/600")
+    print(f"Validated calculations: {len(rows)}/{NCASES}")
 
     print(
         f"Scientifically identical pairs: "
-        f"{len(compared)-failed}/300"
+        f"{len(compared)-failed}/{NPAIRS}"
     )
 
-    print(f"Eligible runtime pairs: {len(usable)}/300")
+    print(f"Eligible runtime pairs: {len(usable)}/{NPAIRS}")
 
     if not preliminary:
 
         require(
-            len(rows) == 600
-            and len(compared) == 300
+            len(rows) == NCASES
+            and len(compared) == NPAIRS
             and failed == 0,
             "Scientific validation incomplete."
         )
@@ -412,7 +412,7 @@ def main(preliminary=False, same_node=False):
 
         return available
 
-    for pop in SIZES:
+    for pop in PAIRED:
 
         for method, _, _, _ in METHODS:
 
@@ -497,23 +497,29 @@ def main(preliminary=False, same_node=False):
 
         save(fig, figures / pop / "all_methods_runtime")
 
-    # Scaling of each scoring function and cutoff with population.
+    # All EDS-ON measurements; OFF only where real comparisons exist.
+
+    enabled = [
+        r for r in rows if r["eds_setting"] == "yes"
+    ]
 
     for method, _, _, _ in METHODS:
 
         cutoffs = sorted(
-            {r["cutoff"] for r in usable if r["method"] == method},
-            key=float
+            {float(r["cutoff"]) for r in enabled if r["method"] == method}
         )
 
         for cutoff in cutoffs:
 
-            group = sorted(
-                [
-                    r for r in usable
-                    if r["method"] == method
-                    and r["cutoff"] == cutoff
-                ],
+            on = sorted(
+                [r for r in enabled if r["method"] == method
+                 and float(r["cutoff"]) == cutoff],
+                key=lambda r: r["population"]
+            )
+
+            off = sorted(
+                [r for r in usable if r["method"] == method
+                 and float(r["cutoff"]) == cutoff],
                 key=lambda r: r["population"]
             )
 
@@ -522,37 +528,158 @@ def main(preliminary=False, same_node=False):
                 constrained_layout=True
             )
 
-            x = [r["population"] for r in group]
-
-            for setting, color, style in (
-                ("off", "#D55E00", "s--"),
-                ("on", "#0072B2", "o-"),
-            ):
-
+            if off:
                 ax.plot(
-                    x,
-                    [r[f"{setting}_seconds"] for r in group],
-                    style,
-                    color=color,
-                    label=f"MPI-40, EDS {setting.upper()}"
+                    [r["population"] for r in off],
+                    [r["off_seconds"] for r in off],
+                    "s--", color="#D55E00",
+                    label="MPI-40, EDS OFF"
                 )
+
+            ax.plot(
+                [r["population"] for r in on],
+                [r["elapsed_seconds"] for r in on],
+                "o-", color="#0072B2",
+                label="MPI-40, EDS ON"
+            )
 
             ax.set(
                 xlabel="Molecular population",
                 ylabel="Walltime (s)",
-                title=f"{TITLES[method]} cutoff {cutoff}",
+                title=f"{TITLES[method]} cutoff {cutoff:g}",
                 xscale="log",
                 yscale="log"
             )
 
+            ax.set_xticks(list(SIZES.values()))
+            ax.set_xticklabels(list(SIZES))
             ax.grid(alpha=0.2)
             ax.legend(frameon=False)
 
             save(
                 fig,
-                figures / "scaling" / method
-                / group[0]["configuration"]
+                figures / "scaling" / method / on[0]["configuration"]
             )
+
+    # Compare the six population sizes with EDS enabled.
+
+    colors = [
+        "#0072B2", "#D55E00", "#009E73",
+        "#CC79A7", "#E69F00", "#222222"
+    ]
+
+    markers = ["o", "s", "^", "D", "v", "P"]
+
+    metrics = [
+        ("elapsed_seconds", "Walltime (s)", "runtime", 1),
+        ("clustering_exclusive_seconds",
+         "Exclusive clustering time (s)", "clustering", 1),
+        ("similarity_calculations",
+         "Similarity evaluations", "evaluations", 1),
+        ("total_islands",
+         "Number of islands", "island_count", 1),
+        ("mean_island_size",
+         "Mean island size", "mean_island_size", 1),
+        ("largest_island",
+         "Largest island (molecules)", "largest_island", 1),
+        ("singleton_fraction",
+         "Singleton islands (%)", "singleton_fraction", 100),
+        ("max_rank_exchange_seconds",
+         "Maximum rank exchange time (s)", "mpi_exchange", 1),
+        ("root_count_gather_seconds",
+         "Rank-0 count gather time (s)", "mpi_count_gather", 1),
+        ("root_result_payload_seconds",
+         "Rank-0 payload exchange time (s)", "mpi_payload", 1),
+        ("root_physical_memory_gib",
+         "Rank-0 physical memory (GiB)", "root_memory", 1),
+    ]
+
+    def draw_enabled(ax, method, key, label, factor):
+
+        values = []
+
+        for i, pop in enumerate(SIZES):
+
+            group = sorted(
+                [r for r in enabled if r["method"] == method
+                 and r["testset"] == pop],
+                key=lambda r: float(r["cutoff"])
+            )
+
+            y = [
+                r[key] * factor if r.get(key) is not None else math.nan
+                for r in group
+            ]
+
+            if not any(math.isfinite(v) for v in y):
+                continue
+
+            values.extend(v for v in y if math.isfinite(v))
+
+            ax.plot(
+                [float(r["cutoff"]) for r in group],
+                y,
+                marker=markers[i],
+                color=colors[i],
+                label=pop
+            )
+
+        ax.set(
+            xlabel=f"{TITLES[method]} cutoff",
+            ylabel=label
+        )
+
+        ax.grid(alpha=0.2)
+
+        if values and min(values) > 0 and max(values) / min(values) >= 100:
+            ax.set_yscale("log")
+
+        return bool(values)
+
+    for key, label, stem, factor in metrics:
+
+        if not any(r.get(key) is not None for r in enabled):
+            continue
+
+        fig, axes = plt.subplots(
+            2, 3,
+            figsize=(15, 8),
+            constrained_layout=True
+        )
+
+        for ax, (method, _, _, _) in zip(axes.flat, METHODS):
+
+            ax.set_title(TITLES[method])
+
+            if draw_enabled(ax, method, key, label, factor):
+                ax.legend(frameon=False, ncol=2, fontsize=9)
+
+            individual, panel = plt.subplots(
+                figsize=(7, 5),
+                constrained_layout=True
+            )
+
+            if draw_enabled(panel, method, key, label, factor):
+
+                panel.legend(frameon=False, ncol=2)
+
+                save(
+                    individual,
+                    figures / "eds_on" / method / stem
+                )
+
+            else:
+                plt.close(individual)
+
+        fig.suptitle(
+            "1O86 | MPI-40 | EDS ON",
+            fontweight="bold"
+        )
+
+        save(
+            fig,
+            figures / "eds_on" / f"all_methods_{stem}"
+        )
 
 
 if __name__ == "__main__":

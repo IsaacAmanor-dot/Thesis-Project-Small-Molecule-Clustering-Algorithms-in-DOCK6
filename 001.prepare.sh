@@ -49,12 +49,15 @@ flock -n 9
 "$PYTHON" - <<'GROUPS'
 from pathlib import Path
 import json
+import sys
+sys.path.insert(0, "zzz.scripts")
+from sweep import SIZES, eds_settings, NCASES, NPAIRS
 
 plan = json.loads(
     Path("zzz.inputs/experiment.json").read_text()
 )
 
-populations = ["10k", "50k", "100k", "500k", "1M"]
+populations = list(SIZES)
 
 groups = {}
 
@@ -71,7 +74,7 @@ rows = []
 
 for cases in groups.values():
 
-    assert len(cases) == 10
+    assert len(cases) == sum(len(eds_settings(p)) for p in populations)
 
     assert {
         (c["testset"], c["eds_setting"])
@@ -79,7 +82,7 @@ for cases in groups.values():
     } == {
         (p, e)
         for p in populations
-        for e in ("yes", "no")
+        for e in eds_settings(p)
     }
 
     cases.sort(
@@ -93,7 +96,7 @@ for cases in groups.values():
 
 assert sorted(
     task for row in rows for task in row
-) == list(range(1, 601))
+) == list(range(1, NCASES + 1))
 
 content = "\n".join(
     "\t".join(map(str, row))
@@ -107,5 +110,5 @@ if path.exists():
 else:
     path.write_text(content)
 
-print("PASS: 60 array tasks covering 600 calculations.")
+print(f"PASS: 60 array tasks covering {NCASES} calculations and {NPAIRS} matched pairs.")
 GROUPS

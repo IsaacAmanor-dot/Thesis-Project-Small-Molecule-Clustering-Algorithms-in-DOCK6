@@ -16,7 +16,8 @@ export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
 export REGRESSION_DIR="${REGRESSION_DIR:-}"
 
 export SYSTEM="1O86"
-export TESTSETS="10k 50k 100k 500k 1M"
+export TESTSETS="10k 25k 50k 100k 500k 1M"
+export PAIRED_TESTSETS="10k 25k 50k"
 
 export PARTITION="rn-long-40core"
 export WALLTIME="8-08:00:00"

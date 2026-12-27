@@ -1,18 +1,26 @@
-# Similarity Island MPI EDS Parameter Sweep
+# Similarity Island EDS Efficiency and Scalability
 
-Comprehensive evaluation of Early Descriptor Screening (EDS) in DOCK6 using the 1O86 molecular system.
+1O86, MPI-40, six methods and ten cutoffs each.
 
-## Experimental Design
+| Population | EDS ON | EDS OFF |
+| --- | ---: | ---: |
+| 10k | 60 | 60 |
+| 25k | 60 | 60 |
+| 50k | 60 | 60 |
+| 100k | 60 | 0 |
+| 500k | 60 | 0 |
+| 1M | 60 | 0 |
 
-- Molecular populations: 10k, 50k, 100k, 500k and 1M.
-- Six clustering methods: HMS, TAN, VOL, FMS, Cartesian FPS and MultiGrid FPS.
-- Ten cutoffs per clustering method.
-- MPI-40 with EDS ON and OFF.
-- 600 calculations and 300 matched comparisons.
-- MPI with EDS OFF is the performance baseline.
-- HMS cutoffs: -5, -4, -3, -2, -1, 0, 1, 3, 5, 10.
+540 calculations, including 180 matched EDS comparisons. EDS OFF is the
+baseline only for the paired populations. The larger populations assess
+EDS-enabled scalability; no EDS-OFF speedup is inferred for them.
 
-## Execution
+The new 25k sample contains the historical 10k population plus 15k
+molecules sampled reproducibly without replacement from the 50k complement.
+The original 10k sample is reconstructed byte-for-byte before publishing
+25k. All molecular populations retain source order and remain nested.
+
+## Workflow
 
 ```bash
 bash 001.prepare.sh
@@ -21,30 +29,9 @@ bash 003.live_performance_check.sh
 bash 004.analysis.sh
 ```
 
-All commands are executed from the repository root. Internal Python and Slurm scripts are organized under `zzz.scripts/`.
-
-## Computational Resources
-
-- Slurm partition: `rn-long-40core`.
-- MPI ranks: 40 per calculation.
-- Exclusive node allocation with full node memory.
-- 60 Slurm array tasks.
-- Maximum concurrency: eight nodes.
-- Walltime: 8 days and 8 hours per array task.
-
-Each array task evaluates one clustering method and cutoff across five molecular populations with EDS enabled and disabled. Matched comparisons therefore execute on the same compute node, and all ten calculations share the array task's walltime allocation.
-
-## Scientific Validation and Analysis
-
-The analysis evaluates:
-
-- Preservation of molecular island membership.
-- Island population and size statistics.
-- Computational efficiency and runtime.
-- EDS speedup relative to the MPI EDS-OFF baseline.
-- Population-dependent computational scaling.
-- MPI communication overhead and performance diagnostics.
-
-Publication-quality individual and combined figures are generated in `zzz.analysis/`.
-
-The workflow preserves the original nested molecular datasets, scoring grids and validated MPI executable. Historical experiments remain unchanged.
+One native Slurm array (60 tasks, up to 8 concurrent exclusive RN nodes),
+40 MPI ranks per calculation. Each array task runs one method and cutoff
+across the six populations, with nine calculations sharing its walltime.
+The validated binary, regression gate, molecular input assets and
+historical runs are preserved. Results include paired identity and
+speedup, MPI diagnostics, and EDS-on scaling through 1M.
