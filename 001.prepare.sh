@@ -24,6 +24,14 @@ hash -r
 
 
 test -x "$DOCK_BIN"
+test -x "$DOCK_SERIAL"
+SERIAL_LIBRARIES=$(ldd "$DOCK_SERIAL")
+printf '%s\n' "$SERIAL_LIBRARIES"
+if grep -Eq 'not found|libmpi(cxx)?\.so' <<< "$SERIAL_LIBRARIES"; then
+    echo "Invalid serial executable dependencies." >&2
+    exit 1
+fi
+command -v taskset >/dev/null
 
 LIBRARIES=$(ldd "$DOCK_BIN")
 
@@ -45,70 +53,17 @@ flock -n 9
 
 "$PYTHON" zzz.scripts/sweep.py prepare
 
-# Generate one array task per method and cutoff.
+# Generate the frozen same-node array mapping.
 "$PYTHON" - <<'GROUPS'
 from pathlib import Path
-import json
 import sys
 sys.path.insert(0, "zzz.scripts")
-from sweep import SIZES, eds_settings, NCASES, NPAIRS
-
-plan = json.loads(
-    Path("zzz.inputs/experiment.json").read_text()
-)
-
-populations = list(SIZES)
-
-groups = {}
-
-for case in plan["cases"]:
-
-    groups.setdefault(
-        (case["method"], str(case["cutoff"])),
-        []
-    ).append(case)
-
-assert len(groups) == 60
-
-rows = []
-
-for cases in groups.values():
-
-    assert len(cases) == sum(len(eds_settings(p)) for p in populations)
-
-    assert {
-        (c["testset"], c["eds_setting"])
-        for c in cases
-    } == {
-        (p, e)
-        for p in populations
-        for e in eds_settings(p)
-    }
-
-    cases.sort(
-        key=lambda c: (
-            populations.index(c["testset"]),
-            c["eds_setting"] != "yes"
-        )
-    )
-
-    rows.append([c["task"] for c in cases])
-
-assert sorted(
-    task for row in rows for task in row
-) == list(range(1, NCASES + 1))
-
-content = "\n".join(
-    "\t".join(map(str, row))
-    for row in rows
-) + "\n"
-
+from sweep import PLAN, read, group_text, NCASES
+content = group_text(read(PLAN))
 path = Path("zzz.inputs/array_groups.tsv")
-
 if path.exists():
     assert path.read_text() == content
 else:
     path.write_text(content)
-
-print(f"PASS: 60 array tasks covering {NCASES} calculations and {NPAIRS} matched pairs.")
+print(f"PASS: 60 array tasks covering {NCASES} calculations.")
 GROUPS

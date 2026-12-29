@@ -1,37 +1,21 @@
-# Similarity Island EDS Efficiency and Scalability
+# Similarity Islands MPI and EDS Benchmark
 
-1O86, MPI-40, six methods and ten cutoffs each.
+1O86 intermediate-scale benchmark using the regression-validated DOCK6
+executables and the original nested molecular samples.
 
-| Population | EDS ON | EDS OFF |
-| --- | ---: | ---: |
-| 10k | 60 | 60 |
-| 25k | 60 | 60 |
-| 50k | 60 | 60 |
-| 100k | 60 | 0 |
-| 500k | 60 | 0 |
-| 1M | 60 | 0 |
+- 10k: serial and MPI-40, EDS ON/OFF (240 calculations).
+- 100k: serial EDS ON and MPI-40 EDS ON/OFF (180 calculations).
+- Six methods, ten cutoffs each, 60 same-node Slurm array tasks.
+- rn-long-40core, up to eight concurrent nodes.
+- Per-calculation limits: 12 hours (10k) and 48 hours (100k).
 
-540 calculations, including 180 matched EDS comparisons. EDS OFF is the
-baseline only for the paired populations. The larger populations assess
-EDS-enabled scalability; no EDS-OFF speedup is inferred for them.
+## Execution
 
-The new 25k sample contains the historical 10k population plus 15k
-molecules sampled reproducibly without replacement from the 50k complement.
-The original 10k sample is reconstructed byte-for-byte before publishing
-25k. All molecular populations retain source order and remain nested.
+    bash 001.prepare.sh
+    bash 002.run.sh submit
+    bash 003.live_performance_check.sh
+    bash 004.analysis.sh --preliminary
+    bash 004.analysis.sh
 
-## Workflow
-
-```bash
-bash 001.prepare.sh
-bash 002.run.sh submit
-bash 003.live_performance_check.sh
-bash 004.analysis.sh
-```
-
-One native Slurm array (60 tasks, up to 8 concurrent exclusive RN nodes),
-40 MPI ranks per calculation. Each array task runs one method and cutoff
-across the six populations, with nine calculations sharing its walltime.
-The validated binary, regression gate, molecular input assets and
-historical runs are preserved. Results include paired identity and
-speedup, MPI diagnostics, and EDS-on scaling through 1M.
+Only scientifically identical same-node groups contribute to speedup
+estimates. No serial EDS OFF calculations are scheduled at 100k.

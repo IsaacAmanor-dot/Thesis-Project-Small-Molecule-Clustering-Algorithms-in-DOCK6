@@ -47,7 +47,7 @@ JOB_ID=$(sbatch --parsable \
     --exclusive \
     --mem=0 \
     --time="$WALLTIME" \
-    --job-name=SMI_FULL_EDS \
+    --job-name=SMI_10K_100K \
     --chdir="$WORK_ROOT" \
     --output=zzz.logs/sweep_%A_%a.out \
     --error=zzz.logs/sweep_%A_%a.err \
@@ -57,5 +57,5 @@ printf '%s\n' "$JOB_ID" > zzz.logs/submission.txt
 
 echo "Submitted: $JOB_ID"
 echo "Array tasks: 60"
-echo "Calculations: 540"
+echo "Calculations: 420"
 echo "Maximum concurrent nodes: 8"

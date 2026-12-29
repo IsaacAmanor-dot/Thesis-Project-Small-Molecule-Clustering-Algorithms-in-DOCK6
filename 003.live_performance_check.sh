@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, "zzz.scripts")
-from sweep import SIZES, PAIRED, NCASES, NPAIRS, eds_settings
+from sweep import SIZES, NCASES, MODES, combinations, mode_label
 
 plan = json.loads(
     Path("zzz.inputs/experiment.json").read_text()
@@ -118,7 +118,7 @@ for case in plan["cases"]:
     population = case["testset"]
     method = case["method"]
     cutoff = str(case["cutoff"])
-    eds = case["eds_setting"]
+    eds = case["execution_mode"]
 
     folder = Path(case["directory"])
     stats = folder / "statistics.json"
@@ -142,6 +142,9 @@ for case in plan["cases"]:
             if (folder / "islands_clustered.mol2").is_file()
             else "I"
         )
+
+    elif data.get("status") == "timed_out":
+        code = "T"
 
     elif data.get("status") == "failed":
 
@@ -206,193 +209,43 @@ for case in plan["cases"]:
             elapsed(data)
         ))
 
-# Population-level progress summary.
 
-print()
-print("COMPREHENSIVE MPI EDS PARAMETER SWEEP")
-print()
-print(f"System: 1O86 | MPI ranks: 40 | Calculations: {NCASES}")
-print(f"Array job: {job or 'Not submitted'}")
-print("Array tasks: 60 | Maximum concurrent nodes: 8")
-print()
-
-header = (
-    f"{'Population':<12}"
-    f"{'EDS ON':>9}"
-    f"{'EDS OFF':>9}"
-    f"{'Done':>7}"
-    f"{'Running':>9}"
-    f"{'Waiting':>9}"
-    f"{'Ready':>8}"
-    f"{'Failed':>8}"
-    f"{'Incomp.':>9}"
-    f"{'Missing':>9}"
-    f"{'Unknown':>9}"
-    f"{'Progress':>11}"
-)
-
+print("\nCOMPREHENSIVE SERIAL AND MPI EDS BENCHMARK")
+print(f"1O86 | {NCASES} calculations | MPI-40 | Array: {job or 'Not submitted'}")
+print("60 tasks | Maximum concurrent nodes: 8\n")
+header = f"{'Population':<12}" + "".join(f"{m:>18}" for m in MODES) + f"{'Progress':>12}"
 print(header)
 print("-" * len(header))
-
 total = Counter()
-
-for population in populations:
-
-    counts = summary[population]
+for pop in populations:
+    scheduled = {mode_label(m, e) for m, e in combinations(pop)}
+    counts = summary[pop]
     total.update(counts)
-
-    on = completed[population, "yes"]
-    off = completed[population, "no"]
-
-    progress = 100 * counts["D"] / (60 * len(eds_settings(population)))
-    off_label = f"{off}/60" if population in PAIRED else "N/A"
-
-    print(
-        f"{population:<12}"
-        f'{str(on) + "/60":>9}'
-        f"{off_label:>9}"
-        f"{counts['D']:>7}"
-        f"{counts['R']:>9}"
-        f"{counts['W']:>9}"
-        f"{counts['A']:>8}"
-        f"{counts['F']:>8}"
-        f"{counts['I']:>9}"
-        f"{counts['M']:>9}"
-        f"{counts['?']:>9}"
-        f"{progress:>10.1f}%"
-    )
-
+    print(f"{pop:<12}" + "".join(
+        f"{str(completed[pop,m])+'/60':>18}" if m in scheduled else f"{'N/A':>18}"
+        for m in MODES
+    ) + f"{100*counts['D']/(60*len(scheduled)):>11.1f}%")
 print("-" * len(header))
-
-on = sum(
-    completed[p, "yes"]
-    for p in populations
-)
-
-off = sum(
-    completed[p, "no"]
-    for p in populations
-)
-
-print(
-    f"{'TOTAL':<12}"
-    f'{str(on) + "/" + str(60*len(SIZES)):>9}'
-    f'{str(off) + "/" + str(NPAIRS):>9}'
-    f"{total['D']:>7}"
-    f"{total['R']:>9}"
-    f"{total['W']:>9}"
-    f"{total['A']:>8}"
-    f"{total['F']:>8}"
-    f"{total['I']:>9}"
-    f"{total['M']:>9}"
-    f"{total['?']:>9}"
-    f"{100 * total['D'] / NCASES:>10.1f}%"
-)
-
-# Paired EDS cutoff tables.
-
-print()
-print("CLUSTERING METHOD AND CUTOFF STATUS")
-print()
-print("Each cell: cutoff:EDS ON/EDS OFF")
-print()
-print("D = Done       R = Running    W = Waiting")
-print("A = Ready      F = Failed     I = Incomplete")
-print("M = Missing    ? = Unknown    - = Not scheduled")
-
-for population in populations:
-
-    print()
-    print(f"TESTSET: {population}")
-    print()
-
-    header = (
-        f"{'Clustering Method':<30}"
-        + "".join(
-            f"{'Cutoff ' + str(i):>10}"
-            for i in range(1, 11)
-        )
-        + f"{'ON Done':>9}"
-        + f"{'OFF Done':>10}"
-        + f"{'Progress':>10}"
-    )
-
+print(f"Completed: {total['D']}/{NCASES} | Running: {total['R']} | Waiting: {total['W']}")
+print(f"Ready: {total['A']} | Failed: {total['F']} | Timeout: {total['T']} | Incomplete: {total['I']}")
+print(f"Missing: {total['M']} | Unknown: {total['?']} | Progress: {100*total['D']/NCASES:.2f}%")
+print("\nCell order: serial_eds_off / serial_eds_on / mpi_eds_off / mpi_eds_on")
+print("D=Done R=Running W=Waiting A=Ready F=Failed T=Timeout I=Incomplete M=Missing ?=Unknown -=Not scheduled")
+for pop in populations:
+    print(f"\nTESTSET: {pop}")
+    header = f"{'Clustering method':<30}" + "".join(f"{'Cutoff '+str(i):>14}" for i in range(1,11))
     print(header)
-    print("-" * len(header))
-
+    print("-"*len(header))
     for method in methods:
-
-        values = states[population, method]
-
-        cells = [
-            f"{cutoff}:{status['yes']}/{status.get('no', '-')}"
-            for cutoff, status in values.items()
-        ]
-
-        on = sum(
-            status["yes"] == "D"
-            for status in values.values()
-        )
-
-        off = sum(
-            status.get("no") == "D"
-            for status in values.values()
-        )
-
-        progress = 100 * (on + off) / (10 * len(eds_settings(population)))
-        off_label = f"{off}/10" if population in PAIRED else "N/A"
-
-        print(
-            f"{method:<30}"
-            + "".join(
-                f"{cell:>10}"
-                for cell in cells
-            )
-            + f'{str(on) + "/10":>9}'
-            + f"{off_label:>10}"
-            + f"{progress:>9.1f}%"
-        )
-
-    print("-" * len(header))
-
-# Currently executing calculations.
-
-print()
-print("CURRENTLY RUNNING CALCULATIONS")
-print()
-
-header = (
-    f"{'Population':<12}"
-    f"{'EDS':<6}"
-    f"{'Clustering Method':<30}"
-    f"{'Cutoff':<10}"
-    f"{'Array Task':<17}"
-    f"{'Node':<12}"
-    f"{'Elapsed':>12}"
-)
-
-print(header)
-print("-" * len(header))
-
-for population, eds, method, cutoff, task, node, duration in running:
-
-    print(
-        f"{population:<12}"
-        f"{eds.upper():<6}"
-        f"{method:<30}"
-        f"{cutoff:<10}"
-        f"{task:<17}"
-        f"{node:<12}"
-        f"{duration:>12}"
-    )
-
+        cells = [c+":"+"/".join(v.get(m,"-") for m in MODES)
+                 for c,v in states[pop,method].items()]
+        print(f"{method:<30}"+"".join(f"{c:>14}" for c in cells))
+print("\nCURRENTLY RUNNING CALCULATIONS")
+print(f"{'Population':<12}{'Execution mode':<20}{'Method':<28}{'Cutoff':<9}{'Array task':<18}{'Node':<12}{'Elapsed':>12}")
+for pop, mode, method, cutoff, task, node, duration in running:
+    print(f"{pop:<12}{mode:<20}{method:<28}{cutoff:<9}{task:<18}{node:<12}{duration:>12}")
 if not running:
-
     print("No calculations currently running.")
-
 if not available:
-
     print("WARNING: Scheduler status unavailable.")
-
-print()
 PY

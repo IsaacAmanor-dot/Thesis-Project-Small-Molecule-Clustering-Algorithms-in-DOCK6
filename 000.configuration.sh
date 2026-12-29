@@ -8,20 +8,22 @@ export THESIS_ROOT="/gpfs/scratch/iamanor/Thesis_Projects/001_Similarity_Islands
 
 export OLD_RUN="$THESIS_ROOT/001_24_12_2026_Parameter_Sweep"
 
-export BUILD_ROOT="$PROJECT_ROOT/012_SMI_MPI_Efficiency/zzz.build/mpi_efficiency"
+export BUILD_ROOT="$PROJECT_ROOT/013_SMI_VOL_EDS/zzz.build/mpi_eds_optimized"
 
 export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
+export DOCK_SERIAL="$BUILD_ROOT/executables/dock6.serial"
 
 # Discover the completed regression using the executable checksum.
-export REGRESSION_DIR="${REGRESSION_DIR:-}"
+export REGRESSION_DIR="$THESIS_ROOT/004_29_12_2026_MPI_EDS_Regression/DOCK6-Similarity-Island-Regression-and-Benchmarking-Test-Suit/zzz.validation/2ITY_full_eds"
 
 export SYSTEM="1O86"
-export TESTSETS="10k 25k 50k 100k 500k 1M"
-export PAIRED_TESTSETS="10k 25k 50k"
+export TESTSETS="10k 100k"
+export PAIRED_TESTSETS="10k"
 
 export PARTITION="rn-long-40core"
 export WALLTIME="8-08:00:00"
-export CASE_TIMEOUT=716400
+export CASE_TIMEOUT_10K=43200
+export CASE_TIMEOUT_100K=172800
 
 export MPI_RANKS=40
 

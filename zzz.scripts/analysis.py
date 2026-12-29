@@ -10,7 +10,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from sweep import ROOT, METHODS, SIZES, PAIRED, NCASES, NPAIRS, read, require, verify
+from sweep import ROOT, METHODS, SIZES, MODES, NCASES, NGROUPS, combinations, mode_label, read, require, verify
 
 PHASES = {
     "input_preparation_seconds": "input preparation",
@@ -184,7 +184,10 @@ def main(preliminary=False, same_node=False):
             continue
 
         require(
-            record["binary_sha256"] == plan["binary_sha256"]
+            record["binary_sha256"] == plan["binaries"][case["mode"]]["sha256"]
+            and record["execution_mode"] == case["execution_mode"]
+            and record["mode"] == case["mode"]
+            and record["mpi_ranks"] == (1 if case["mode"] == "serial" else 40)
             and record["worker_log_cleanup"] == "PASS"
             and record["task"] == case["task"]
             and record["eds_setting"] == case["eds_setting"]
@@ -200,6 +203,7 @@ def main(preliminary=False, same_node=False):
                 "testset", "method", "configuration",
                 "cutoff", "eds_setting", "population",
                 "node", "cpu_model", "elapsed_seconds",
+                "mode", "execution_mode", "mpi_ranks", "array_job_id", "array_task_id",
             )
         }
 
@@ -246,6 +250,18 @@ def main(preliminary=False, same_node=False):
             default=None
         )
 
+        # Parse diagnostic counters emitted by the optimized MPI implementation.
+        for label, value in re.findall(r"^SMI MPI ([^:\n]+):\s*(\d+)\s*$", log, re.MULTILINE):
+            phases["mpi_" + label.lower().replace(" ", "_").replace("-", "_")] = int(value)
+        rounds = phases.get("mpi_clustering_rounds")
+        empty = phases.get("mpi_empty_remote_payload_rounds")
+        phases["mpi_empty_payload_pct"] = 100*empty/rounds if rounds and empty is not None else None
+        workload = list(record["rank_workload"].values())
+        phases["mpi_workload_balance"] = sum(workload)/(len(workload)*max(workload)) if workload and max(workload) else None
+        phases["max_rank_evaluate_seconds"] = max((float(t[1]) for t in timings), default=None)
+        a, b = phases["root_count_gather_seconds"], phases["root_result_payload_seconds"]
+        phases["root_exchange_seconds"] = a+b if a is not None and b is not None else None
+
         row = {
             **shared,
             **{key: record[key] for key in keys},
@@ -258,428 +274,142 @@ def main(preliminary=False, same_node=False):
             case["testset"],
             case["method"],
             case["name"]
-        ), {})[case["eds_setting"]] = row
+        ), {})[case["execution_mode"]] = row
+
+    definitions = {
+        "serial_eds_speedup": ("serial_eds_off", "serial_eds_on"),
+        "mpi_eds_speedup": ("mpi_eds_off", "mpi_eds_on"),
+        "mpi_speedup_eds_off": ("serial_eds_off", "mpi_eds_off"),
+        "mpi_speedup_eds_on": ("serial_eds_on", "mpi_eds_on"),
+        "combined_speedup": ("serial_eds_off", "mpi_eds_on"),
+    }
 
     compared = []
-
-    for (pop, method, name), pair in pairs.items():
-
-        if pop not in PAIRED or set(pair) != {"yes", "no"}:
+    for (pop, method, name), group in pairs.items():
+        if set(group) != {mode_label(m,e) for m,e in combinations(pop)}:
             continue
+        values = list(group.values())
+        identity = all(len({r[k] for r in values}) == 1 for k in (
+            "population", "membership_sha256", "total_islands", "largest_island", "singletons"))
+        byte_identity = len({r["mol2_sha256"] for r in values}) == 1
+        same_host = len({(r["node"],r["cpu_model"]) for r in values}) == 1 and values[0]["cpu_model"] != "unknown"
+        eligible = identity and byte_identity and same_host
+        result = dict(testset=pop, method=method, configuration=name, cutoff=values[0]["cutoff"],
+                      identity="PASS" if identity else "FAIL", byte_identity=byte_identity,
+                      same_node=same_host, eligible=eligible)
+        for mode in MODES:
+            result[mode+"_seconds"] = group[mode]["elapsed_seconds"] if mode in group else None
+        for key, (base,target) in definitions.items():
+            result[key] = (group[base]["elapsed_seconds"]/group[target]["elapsed_seconds"]
+                           if eligible and base in group and target in group else None)
+        e = result["mpi_speedup_eds_on"]
+        result["mpi_parallel_efficiency_eds_on"] = e/40 if e is not None else None
+        compared.append(result)
 
-        on, off = pair["yes"], pair["no"]
-
-        identity = all(
-            on[key] == off[key]
-            for key in (
-                "population",
-                "membership_sha256",
-                "total_islands",
-                "largest_island",
-                "singletons",
-            )
-        )
-
-        same_cpu = (
-            on["cpu_model"] == off["cpu_model"] != "unknown"
-        )
-
-        compared.append({
-            "testset": pop,
-            "population": on["population"],
-            "method": method,
-            "configuration": name,
-            "cutoff": on["cutoff"],
-            "identity": "PASS" if identity else "FAIL",
-            "byte_identity": on["mol2_sha256"] == off["mol2_sha256"],
-            "same_node": on["node"] == off["node"],
-            "same_cpu_model": same_cpu,
-            "on_node": on["node"],
-            "off_node": off["node"],
-            "on_seconds": on["elapsed_seconds"],
-            "off_seconds": off["elapsed_seconds"],
-            "speedup": (
-                off["elapsed_seconds"] / on["elapsed_seconds"]
-                if identity and same_cpu else None
-            ),
-            **{
-                f"{key}_{setting}": record[key]
-                for key in (
-                    "clustering_exclusive_seconds",
-                    "max_rank_exchange_seconds",
-                    "root_count_gather_seconds",
-                    "root_result_payload_seconds",
-                )
-                for setting, record in (
-                    ("on", on), ("off", off)
-                )
-            },
-        })
-
-    csvfile(OUT / "run_statistics.csv", rows)
-    csvfile(OUT / "mpi_rank_timings.csv", ranks)
-    csvfile(OUT / "paired_statistics.csv", compared)
-
-    failed = sum(
-        r["identity"] != "PASS"
-        for r in compared
-    )
-
-    usable = [
-        r for r in compared
-        if r["speedup"] is not None
-        and (not same_node or r["same_node"])
-    ]
-
+    out = OUT / ("preliminary" if preliminary else "final")
+    csvfile(out / "run_statistics.csv", rows)
+    csvfile(out / "mpi_rank_timings.csv", ranks)
+    csvfile(out / "matched_statistics.csv", compared)
+    usable = [r for r in compared if r["eligible"]]
     print(f"Validated calculations: {len(rows)}/{NCASES}")
-
-    print(
-        f"Scientifically identical pairs: "
-        f"{len(compared)-failed}/{NPAIRS}"
-    )
-
-    print(f"Eligible runtime pairs: {len(usable)}/{NPAIRS}")
-
+    print(f"Scientifically identical same-node groups: {len(usable)}/{NGROUPS}")
     if not preliminary:
+        require(len(rows) == NCASES and len(usable) == NGROUPS,
+                "Final validation incomplete. Inspect matched_statistics.csv.")
 
-        require(
-            len(rows) == NCASES
-            and len(compared) == NPAIRS
-            and failed == 0,
-            "Scientific validation incomplete."
-        )
+    styles = {
+        "serial_eds_off": ("#0072B2","o","--"),
+        "serial_eds_on": ("#0072B2","o","-"),
+        "mpi_eds_off": ("#D55E00","s","--"),
+        "mpi_eds_on": ("#D55E00","s","-"),
+    }
+    specs = {
+        "elapsed_seconds": "Walltime (s)",
+        "clustering_exclusive_seconds": "Exclusive clustering time (s)",
+        "similarity_calculations": "Similarity evaluations",
+        "total_islands": "Number of islands",
+        "mean_island_size": "Mean island size",
+        "largest_island": "Largest island",
+        "singleton_fraction": "Singleton island fraction",
+        "root_physical_memory_gib": "Root physical memory (GiB)",
+        "max_rank_evaluate_seconds": "Maximum rank evaluation time (s)",
+        "max_rank_exchange_seconds": "Maximum rank exchange time (s)",
+        "root_count_gather_seconds": "Root count gather time (s)",
+        "root_result_payload_seconds": "Root payload exchange time (s)",
+        "root_exchange_seconds": "Root count + payload time (s)",
+        "mpi_empty_payload_pct": "Empty remote payload rounds (%)",
+        "mpi_remote_payload_bytes": "Remote payload (bytes)",
+        "mpi_workload_balance": "Mean / maximum rank workload",
+        "mpi_hungarian_calls": "Hungarian calls",
+        "mpi_fms_completed_scores": "Completed FMS scores",
+        "mpi_tan_completed_scores": "Completed TAN scores",
+        "mpi_vol_geometric_first_rejects": "VOL geometric rejects",
+    }
 
-    figures = OUT / (
-        "figures_same_node" if same_node else "figures"
-    )
-
-    specs = (
-        ("seconds", "Walltime (s)", "runtime"),
-        ("clustering_exclusive_seconds",
-         "Exclusive clustering time (s)", "clustering"),
-        ("max_rank_exchange_seconds",
-         "Maximum rank exchange time (s)", "mpi_exchange"),
-        ("root_count_gather_seconds",
-         "Rank-0 count gather time (s)", "mpi_count_gather"),
-        ("root_result_payload_seconds",
-         "Rank-0 payload exchange time (s)", "mpi_payload"),
-    )
-
-    def draw(ax, group, method, key, label):
-
-        x = [float(r["cutoff"]) for r in group]
-
-        available = False
-
-        for setting, color, style in (
-            ("off", "#D55E00", "s--"),
-            ("on", "#0072B2", "o-"),
-        ):
-
-            values = [
-                r[f"{setting}_seconds"]
-                if key == "seconds"
-                else r[f"{key}_{setting}"]
-                for r in group
-            ]
-
-            if any(v is not None for v in values):
-
-                available = True
-
-                ax.plot(
-                    x,
-                    [v if v is not None else math.nan for v in values],
-                    style,
-                    color=color,
-                    label=f"MPI-40, EDS {setting.upper()}"
-                )
-
-        ax.set(
-            xlabel=f"{TITLES[method]} cutoff",
-            ylabel=label
-        )
-
+    def draw(ax, pop, method, key):
+        ax.set(xlabel=f"{TITLES[method]} cutoff",
+               ylabel=specs.get(key, "Computational speedup"))
         ax.grid(alpha=0.2)
-
-        if available:
-
-            ax.legend(frameon=False)
-
-            if key == "seconds":
-
-                ax.set_yscale("log")
-
-        return available
-
-    for pop in PAIRED:
-
-        for method, _, _, _ in METHODS:
-
-            group = sorted(
-                [
-                    r for r in usable
-                    if r["testset"] == pop
-                    and r["method"] == method
-                ],
-                key=lambda r: float(r["cutoff"])
-            )
-
-            if not group:
-                continue
-
-            path = figures / pop / method
-
-            for key, label, stem in specs:
-
-                fig, ax = plt.subplots(
-                    figsize=(7, 5),
-                    constrained_layout=True
-                )
-
-                if draw(ax, group, method, key, label):
-
-                    save(fig, path / stem)
-
-                else:
-
-                    plt.close(fig)
-
-            fig, ax = plt.subplots(
-                figsize=(7, 5),
-                constrained_layout=True
-            )
-
-            ax.plot(
-                [float(r["cutoff"]) for r in group],
-                [r["speedup"] for r in group],
-                "o-",
-                color="#0072B2"
-            )
-
+        plotted = []
+        if key == "speedup":
+            for label in definitions:
+                g = sorted([r for r in usable if r["testset"] == pop and r["method"] == method
+                            and r[label] is not None], key=lambda r: float(r["cutoff"]))
+                if g:
+                    ax.plot([float(r["cutoff"]) for r in g], [r[label] for r in g],
+                            marker="o", label=label.replace("_"," "))
+                    plotted.extend(r[label] for r in g)
             ax.axhline(1, color="gray", ls=":")
+        else:
+            for mode, (color,marker,ls) in styles.items():
+                g = sorted([r for r in rows if r["testset"] == pop and r["method"] == method
+                            and r["execution_mode"] == mode and r.get(key) is not None],
+                           key=lambda r: float(r["cutoff"]))
+                if g:
+                    y = [r[key] for r in g]
+                    ax.plot([float(r["cutoff"]) for r in g], y, color=color, marker=marker,
+                            ls=ls, markerfacecolor="none" if mode.endswith("off") else color,
+                            label=mode)
+                    plotted.extend(y)
+        if plotted:
+            if min(plotted)>0 and (key in ("elapsed_seconds","speedup") or max(plotted)/min(plotted)>=100):
+                ax.set_yscale("log")
+            ax.legend(frameon=False, fontsize=8)
+        return bool(plotted)
 
-            ax.set(
-                xlabel=f"{TITLES[method]} cutoff",
-                ylabel="EDS speedup (OFF / ON)"
-            )
-
-            ax.grid(alpha=0.2)
-
-            save(fig, path / "eds_speedup")
-
-        # Combined six-method runtime panels.
-
-        fig, axes = plt.subplots(
-            2, 3, figsize=(15, 8),
-            constrained_layout=True
-        )
-
-        for ax, (method, _, _, _) in zip(axes.flat, METHODS):
-
-            group = sorted(
-                [
-                    r for r in usable
-                    if r["testset"] == pop
-                    and r["method"] == method
-                ],
-                key=lambda r: float(r["cutoff"])
-            )
-
-            ax.set_title(TITLES[method])
-
-            draw(ax, group, method, "seconds", "Walltime (s)")
-
-        fig.suptitle(
-            f"1O86 | {SIZES[pop]:,} molecules",
-            fontweight="bold"
-        )
-
-        save(fig, figures / pop / "all_methods_runtime")
-
-    # All EDS-ON measurements; OFF only where real comparisons exist.
-
-    enabled = [
-        r for r in rows if r["eds_setting"] == "yes"
-    ]
+    for pop in SIZES:
+        for key in list(specs) + ["speedup"]:
+            if key != "speedup" and not any(r["testset"] == pop and r.get(key) is not None for r in rows):
+                continue
+            fig, axes = plt.subplots(2,3,figsize=(15,8),constrained_layout=True)
+            for ax, (method, _, _, _) in zip(axes.flat, METHODS):
+                ax.set_title(TITLES[method])
+                draw(ax, pop, method, key)
+                single, panel = plt.subplots(figsize=(7,5),constrained_layout=True)
+                panel.set_title(f"{TITLES[method]} | {pop}")
+                if draw(panel, pop, method, key):
+                    save(single, out/"figures"/pop/method/key)
+                else:
+                    plt.close(single)
+            fig.suptitle(f"1O86 | {SIZES[pop]:,} molecules")
+            save(fig, out/"figures"/pop/f"all_methods_{key}")
 
     for method, _, _, _ in METHODS:
-
-        cutoffs = sorted(
-            {float(r["cutoff"]) for r in enabled if r["method"] == method}
-        )
-
-        for cutoff in cutoffs:
-
-            on = sorted(
-                [r for r in enabled if r["method"] == method
-                 and float(r["cutoff"]) == cutoff],
-                key=lambda r: r["population"]
-            )
-
-            off = sorted(
-                [r for r in usable if r["method"] == method
-                 and float(r["cutoff"]) == cutoff],
-                key=lambda r: r["population"]
-            )
-
-            fig, ax = plt.subplots(
-                figsize=(7, 5),
-                constrained_layout=True
-            )
-
-            if off:
-                ax.plot(
-                    [r["population"] for r in off],
-                    [r["off_seconds"] for r in off],
-                    "s--", color="#D55E00",
-                    label="MPI-40, EDS OFF"
-                )
-
-            ax.plot(
-                [r["population"] for r in on],
-                [r["elapsed_seconds"] for r in on],
-                "o-", color="#0072B2",
-                label="MPI-40, EDS ON"
-            )
-
-            ax.set(
-                xlabel="Molecular population",
-                ylabel="Walltime (s)",
-                title=f"{TITLES[method]} cutoff {cutoff:g}",
-                xscale="log",
-                yscale="log"
-            )
-
+        for cutoff in sorted({float(r["cutoff"]) for r in rows if r["method"] == method}):
+            fig, ax = plt.subplots(figsize=(7,5),constrained_layout=True)
+            for mode, (color,marker,ls) in styles.items():
+                g = sorted([r for r in rows if r["method"] == method and float(r["cutoff"]) == cutoff
+                            and r["execution_mode"] == mode], key=lambda r: r["population"])
+                if g:
+                    ax.plot([r["population"] for r in g], [r["elapsed_seconds"] for r in g],
+                            color=color, marker=marker, ls=ls, label=mode)
+            ax.set(xlabel="Molecular population", ylabel="Walltime (s)", xscale="log", yscale="log",
+                   title=f"{TITLES[method]} cutoff {cutoff:g}")
             ax.set_xticks(list(SIZES.values()))
             ax.set_xticklabels(list(SIZES))
             ax.grid(alpha=0.2)
             ax.legend(frameon=False)
-
-            save(
-                fig,
-                figures / "scaling" / method / on[0]["configuration"]
-            )
-
-    # Compare the six population sizes with EDS enabled.
-
-    colors = [
-        "#0072B2", "#D55E00", "#009E73",
-        "#CC79A7", "#E69F00", "#222222"
-    ]
-
-    markers = ["o", "s", "^", "D", "v", "P"]
-
-    metrics = [
-        ("elapsed_seconds", "Walltime (s)", "runtime", 1),
-        ("clustering_exclusive_seconds",
-         "Exclusive clustering time (s)", "clustering", 1),
-        ("similarity_calculations",
-         "Similarity evaluations", "evaluations", 1),
-        ("total_islands",
-         "Number of islands", "island_count", 1),
-        ("mean_island_size",
-         "Mean island size", "mean_island_size", 1),
-        ("largest_island",
-         "Largest island (molecules)", "largest_island", 1),
-        ("singleton_fraction",
-         "Singleton islands (%)", "singleton_fraction", 100),
-        ("max_rank_exchange_seconds",
-         "Maximum rank exchange time (s)", "mpi_exchange", 1),
-        ("root_count_gather_seconds",
-         "Rank-0 count gather time (s)", "mpi_count_gather", 1),
-        ("root_result_payload_seconds",
-         "Rank-0 payload exchange time (s)", "mpi_payload", 1),
-        ("root_physical_memory_gib",
-         "Rank-0 physical memory (GiB)", "root_memory", 1),
-    ]
-
-    def draw_enabled(ax, method, key, label, factor):
-
-        values = []
-
-        for i, pop in enumerate(SIZES):
-
-            group = sorted(
-                [r for r in enabled if r["method"] == method
-                 and r["testset"] == pop],
-                key=lambda r: float(r["cutoff"])
-            )
-
-            y = [
-                r[key] * factor if r.get(key) is not None else math.nan
-                for r in group
-            ]
-
-            if not any(math.isfinite(v) for v in y):
-                continue
-
-            values.extend(v for v in y if math.isfinite(v))
-
-            ax.plot(
-                [float(r["cutoff"]) for r in group],
-                y,
-                marker=markers[i],
-                color=colors[i],
-                label=pop
-            )
-
-        ax.set(
-            xlabel=f"{TITLES[method]} cutoff",
-            ylabel=label
-        )
-
-        ax.grid(alpha=0.2)
-
-        if values and min(values) > 0 and max(values) / min(values) >= 100:
-            ax.set_yscale("log")
-
-        return bool(values)
-
-    for key, label, stem, factor in metrics:
-
-        if not any(r.get(key) is not None for r in enabled):
-            continue
-
-        fig, axes = plt.subplots(
-            2, 3,
-            figsize=(15, 8),
-            constrained_layout=True
-        )
-
-        for ax, (method, _, _, _) in zip(axes.flat, METHODS):
-
-            ax.set_title(TITLES[method])
-
-            if draw_enabled(ax, method, key, label, factor):
-                ax.legend(frameon=False, ncol=2, fontsize=9)
-
-            individual, panel = plt.subplots(
-                figsize=(7, 5),
-                constrained_layout=True
-            )
-
-            if draw_enabled(panel, method, key, label, factor):
-
-                panel.legend(frameon=False, ncol=2)
-
-                save(
-                    individual,
-                    figures / "eds_on" / method / stem
-                )
-
-            else:
-                plt.close(individual)
-
-        fig.suptitle(
-            "1O86 | MPI-40 | EDS ON",
-            fontweight="bold"
-        )
-
-        save(
-            fig,
-            figures / "eds_on" / f"all_methods_{stem}"
-        )
+            save(fig, out/"figures"/"scaling"/method/f"cutoff_{cutoff:g}")
 
 
 if __name__ == "__main__":
