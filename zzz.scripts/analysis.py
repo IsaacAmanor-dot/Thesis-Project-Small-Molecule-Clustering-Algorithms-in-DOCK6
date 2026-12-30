@@ -11,6 +11,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from sweep import case_timeout, ROOT, METHODS, SIZES, MODES, NCASES, NGROUPS, combinations, mode_label, read, require, verify
+from benchmark_scope import excluded, REASON
 
 PHASES = {
     "input_preparation_seconds": "input preparation",
@@ -154,6 +155,20 @@ def main(preliminary=False, same_node=False):
 
     plan = verify(full=True)
 
+    # Determine the scheduled modes of every experimental configuration.
+    expected = {}
+
+    for case in plan["cases"]:
+
+        if not excluded(case):
+
+            key = (case["testset"], case["method"], case["name"])
+
+            expected.setdefault(key, set()).add(case["execution_mode"])
+
+    scheduled_count = sum(map(len, expected.values()))
+    matched_count = sum(len(modes) > 1 for modes in expected.values())
+
     rows = []
     statuses = []
     ranks = []
@@ -177,6 +192,20 @@ def main(preliminary=False, same_node=False):
         path = folder / "statistics.json"
 
         record = read(path) if path.is_file() else {}
+
+        if excluded(case):
+
+            statuses.append({
+                "testset": case["testset"],
+                "method": case["method"],
+                "cutoff": case["cutoff"],
+                "execution_mode": case["execution_mode"],
+                "status": "excluded",
+                "exclusion_reason": REASON,
+                "previous_status": record.get("status", "not_started"),
+            })
+
+            continue
 
         statuses.append({
             "testset": case["testset"],
@@ -296,7 +325,9 @@ def main(preliminary=False, same_node=False):
 
     compared = []
     for (pop, method, name), group in pairs.items():
-        if set(group) != {mode_label(m,e) for m,e in combinations(pop)}:
+        modes = expected[(pop, method, name)]
+
+        if len(modes) < 2 or set(group) != modes:
             continue
         values = list(group.values())
         identity = all(len({r[k] for r in values}) == 1 for k in (
@@ -316,16 +347,18 @@ def main(preliminary=False, same_node=False):
         result["mpi_parallel_efficiency_eds_on"] = e/40 if e is not None else None
         compared.append(result)
 
-    out = OUT / ("preliminary" if preliminary else "final")
+    out = OUT / "revised_scope" / ("preliminary" if preliminary else "final")
     csvfile(out / "case_status.csv", statuses)
     csvfile(out / "run_statistics.csv", rows)
     csvfile(out / "mpi_rank_timings.csv", ranks)
     csvfile(out / "matched_statistics.csv", compared)
     usable = [r for r in compared if r["eligible"]]
-    print(f"Validated calculations: {len(rows)}/{NCASES}")
-    print(f"Scientifically identical same-node groups: {len(usable)}/{NGROUPS}")
+    print(f"Validated calculations: {len(rows)}/{scheduled_count}")
+    print(f"Excluded calculations: {len(plan['cases'])-scheduled_count}")
+    print(f"Scientifically identical same-node groups: {len(usable)}/{matched_count}")
+
     if not preliminary:
-        require(len(rows) == NCASES and len(usable) == NGROUPS,
+        require(len(rows) == scheduled_count and len(usable) == matched_count,
                 "Final validation incomplete. Inspect matched_statistics.csv.")
 
     styles = {
@@ -370,7 +403,14 @@ def main(preliminary=False, same_node=False):
                     ax.plot([float(r["cutoff"]) for r in g], [r[label] for r in g],
                             marker="o", label=label.replace("_"," "))
                     plotted.extend(r[label] for r in g)
-            ax.axhline(1, color="gray", ls=":")
+            if plotted:
+                ax.axhline(1, color="gray", ls=":")
+            elif not any(
+                p == pop and m == method and len(modes) > 1
+                for (p, m, _), modes in expected.items()
+            ):
+                ax.text(0.5, 0.5, "No scheduled baseline",
+                        transform=ax.transAxes, ha="center", va="center")
         else:
             for mode, (color,marker,ls) in styles.items():
                 g = sorted([r for r in rows if r["testset"] == pop and r["method"] == method

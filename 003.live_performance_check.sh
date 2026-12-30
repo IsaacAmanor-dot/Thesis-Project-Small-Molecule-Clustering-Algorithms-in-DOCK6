@@ -16,6 +16,7 @@ import sys
 
 sys.path.insert(0, "zzz.scripts")
 from sweep import SIZES, NCASES, MODES, combinations, mode_label
+from benchmark_scope import excluded
 
 plan = json.loads(
     Path("zzz.inputs/experiment.json").read_text()
@@ -89,7 +90,17 @@ summary = {
 }
 
 completed = Counter()
+
+scheduled_counts = Counter(
+    (case["testset"], case["execution_mode"])
+    for case in plan["cases"] if not excluded(case)
+)
+
+planned = sum(scheduled_counts.values())
+assert planned == 220
+
 running = []
+excluded_running = []
 
 
 def elapsed(data):
@@ -135,7 +146,19 @@ for case in plan["cases"]:
         identifier, ("", "")
     )
 
-    if data.get("status") == "completed":
+    if excluded(case):
+
+        code = "-"
+
+        if (
+            queue_state == "RUNNING"
+            and data.get("status") == "running"
+            and str(data.get("array_job_id")) == job
+            and str(data.get("array_task_id")) == str(mapping[case["task"]])
+        ):
+            excluded_running.append(identifier)
+
+    elif data.get("status") == "completed":
 
         code = (
             "D"
@@ -211,24 +234,25 @@ for case in plan["cases"]:
 
 
 print("\nCOMPREHENSIVE LARGE-SCALE MPI EDS BENCHMARK")
-print(f"1O86 | {NCASES} calculations | MPI-40 | Array: {job or 'Not submitted'}")
+print(f"1O86 | {planned} scheduled calculations | MPI-40 | Array: {job or 'Not submitted'}")
+print(f"Excluded HMS MPI EDS OFF: {NCASES-planned}")
 print("90 tasks | Maximum concurrent nodes: 8\n")
 header = f"{'Population':<12}" + "".join(f"{m:>18}" for m in MODES) + f"{'Progress':>12}"
 print(header)
 print("-" * len(header))
 total = Counter()
 for pop in populations:
-    scheduled = {mode_label(m, e) for m, e in combinations(pop)}
     counts = summary[pop]
     total.update(counts)
     print(f"{pop:<12}" + "".join(
-        f"{str(completed[pop,m])+'/60':>18}" if m in scheduled else f"{'N/A':>18}"
+        f"{str(completed[pop,m])+'/'+str(scheduled_counts[pop,m]):>18}"
+        if scheduled_counts[pop,m] else f"{'N/A':>18}"
         for m in MODES
-    ) + f"{100*counts['D']/(60*len(scheduled)):>11.1f}%")
+    ) + f"{100*counts['D']/sum(scheduled_counts[pop,m] for m in MODES):>11.1f}%")
 print("-" * len(header))
-print(f"Completed: {total['D']}/{NCASES} | Running: {total['R']} | Waiting: {total['W']}")
+print(f"Completed: {total['D']}/{planned} | Running: {total['R']} | Waiting: {total['W']}")
 print(f"Ready: {total['A']} | Failed: {total['F']} | Timeout: {total['T']} | Incomplete: {total['I']}")
-print(f"Missing: {total['M']} | Unknown: {total['?']} | Progress: {100*total['D']/NCASES:.2f}%")
+print(f"Missing: {total['M']} | Unknown: {total['?']} | Progress: {100*total['D']/planned:.2f}%")
 print("\nCell order: mpi_eds_off / mpi_eds_on")
 print("D=Done R=Running W=Waiting A=Ready F=Failed T=Timeout I=Incomplete M=Missing ?=Unknown -=Not scheduled")
 for pop in populations:
@@ -246,6 +270,9 @@ for pop, mode, method, cutoff, task, node, duration in running:
     print(f"{pop:<12}{mode:<20}{method:<28}{cutoff:<9}{task:<18}{node:<12}{duration:>12}")
 if not running:
     print("No calculations currently running.")
+if excluded_running:
+    print("Excluded legacy calculations still running: " + ", ".join(excluded_running))
+    print("Use stop_excluded_hms.py to terminate only those tasks.")
 if not available:
     print("WARNING: Scheduler status unavailable.")
 PY

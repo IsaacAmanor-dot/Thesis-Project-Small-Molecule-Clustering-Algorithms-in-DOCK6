@@ -9,6 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import sweep
+from benchmark_scope import excluded
 
 
 ROOT = sweep.ROOT
@@ -85,6 +86,10 @@ def preserved(pair, plan):
     if any(r is None for r in records):
         return False
 
+    # An EDS ON-only configuration needs no matched baseline.
+    if len(pair) == 1:
+        return True
+
     # Preserve only comparable same-node timing measurements.
 
     hosts = {
@@ -142,6 +147,11 @@ def pending(cases, plan):
 
     for pair in pairs(cases):
 
+        pair = [case for case in pair if not excluded(case)]
+
+        if not pair:
+            continue
+
         if preserved(pair, plan):
 
             keep.update(c["task"] for c in pair)
@@ -177,6 +187,9 @@ def prepare():
 
     plan = sweep.verify()
 
+    total = sum(not excluded(case) for case in plan["cases"])
+    sweep.require(total == 220, "Unexpected large-scale scope.")
+
     selected = []
     retained = 0
     scheduled = 0
@@ -192,12 +205,12 @@ def prepare():
             selected.append(str(group))
 
     print(
-        f"Preserved calculations: {retained}/240",
+        f"Preserved calculations: {retained}/{total}",
         file=sys.stderr
     )
 
     print(
-        f"Calculations to run: {scheduled}/240",
+        f"Calculations to run: {scheduled}/{total}",
         file=sys.stderr
     )
 
@@ -223,6 +236,10 @@ def execute(group):
     for case in cases:
 
         task = case["task"]
+
+        if excluded(case):
+            print(f"Excluded by benchmark scope: {task}")
+            continue
 
         if task in keep:
 

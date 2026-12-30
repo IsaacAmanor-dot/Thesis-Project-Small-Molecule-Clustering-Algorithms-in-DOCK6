@@ -127,7 +127,7 @@ def combined_verify(full=True):
 
     print("PASS: Identical executable provenance.")
     print("PASS: Four nested molecular populations.")
-    print("PASS: 660 planned calculations.")
+    print("PASS: 660 original manifest entries; 640 scheduled calculations.")
 
     return {
         **large,
