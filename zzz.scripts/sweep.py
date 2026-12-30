@@ -33,7 +33,7 @@ SIZES = {
 PAIRED = ("10k",)
 NCASES = 660
 NSCHEDULED = 640
-NGROUPS = NARRAY = 240
+NGROUPS = NARRAY = 90
 
 MODES = (
     "serial_eds_off",
@@ -64,14 +64,14 @@ def combinations(population):
 
 
 def case_timeout(plan, case):
-    pop = case["testset"]
+    population = case["testset"]
 
-    if pop in ("10k", "100k"):
-        return plan["case_timeout"]["small"][pop]
+    if population in ("10k", "100k"):
+        return plan["case_timeout"]["small"][population]
 
     kind = "dedicated" if case["method"] in DEDICATED else "shared"
 
-    return plan["case_timeout"][kind][case["eds_setting"]]
+    return plan["case_timeout"][population][kind][case["eds_setting"]]
 
 
 def mode_label(mode, setting):
@@ -81,35 +81,81 @@ def mode_label(mode, setting):
 
 def group_text(plan):
     groups = {}
-
-    for c in plan["cases"]:
-        key = (c["testset"], c["method"], str(c["cutoff"]))
-        groups.setdefault(key, []).append(c)
-
-    require(len(groups) == NARRAY, "Incorrect number of array groups.")
-
     positions = {}
 
-    for pop, method, cutoff in groups:
-        key = (method, cutoff)
-        positions.setdefault(key, len(positions))
+    for case in plan["cases"]:
+        method = case["method"]
+        cutoff = str(case["cutoff"])
+        population = case["testset"]
+
+        positions.setdefault((method, cutoff), len(positions))
+
+        bucket = ""
+
+        if method in DEDICATED:
+            bucket = "1M" if population == "1M" else "500k"
+
+        groups.setdefault((method, cutoff, bucket), []).append(case)
+
+    require(
+        len(groups) == NARRAY,
+        "Incorrect number of array groups."
+    )
 
     rows = []
 
     for key in sorted(groups, key=lambda k: (
-            positions[k[1:]] % 10,
-            positions[k[1:]] // 10,
-            list(SIZES).index(k[0]))):
+            positions[k[:2]] % 10,
+            positions[k[:2]] // 10,
+            k[2] == "1M")):
 
+        method, cutoff, bucket = key
         cases = groups[key]
-        expected = combinations(key[0])
 
-        require(len(cases) == len(expected) and {
-            (c["mode"], c["eds_setting"]) for c in cases
-        } == set(expected), "Incorrect array group.")
+        if bucket == "500k":
+            populations = ("10k", "100k", "500k")
+        elif bucket == "1M":
+            populations = ("1M",)
+        else:
+            populations = tuple(SIZES)
 
-        cases.sort(key=lambda c: expected.index(
-            (c["mode"], c["eds_setting"])))
+        expected = {
+            (p, m, e)
+            for p in populations
+            for m, e in combinations(p)
+        }
+
+        require(
+            len(cases) == len(expected)
+            and {
+                (c["testset"], c["mode"], c["eds_setting"])
+                for c in cases
+            } == expected,
+            f"Incorrect array group: {key}"
+        )
+
+        included = [
+            c for c in cases
+            if not excluded(c)
+        ]
+
+        limits = [
+            case_timeout(plan, c)
+            for c in included
+        ]
+
+        require(
+            all(t > 0 for t in limits)
+            and sum(limits) <= 192*3600,
+            f"Array time budget exceeded: {key}"
+        )
+
+        cases.sort(key=lambda c: (
+            list(SIZES).index(c["testset"]),
+            combinations(c["testset"]).index(
+                (c["mode"], c["eds_setting"])
+            )
+        ))
 
         rows.append([c["task"] for c in cases])
 
@@ -287,7 +333,7 @@ def production(binary_shas):
 
     return {
         "source_revision": "4a10959232accec6e24dc923a7b85f32fe55316f",
-        "validation": "Production pilot required before full submission",
+        "validation": "Production checksums and final matched-output comparisons",
         "mpi_output_readers": 8,
     }
 
@@ -641,7 +687,13 @@ def prepare():
                         "metrics": scores,
                     })
 
-        print(f"PASS: {name}: {60 * len(combinations(name))} calculations prepared.")
+        scheduled = sum(
+            not excluded(c)
+            for c in cases
+            if c["testset"] == name
+        )
+
+        print(f"PASS: {name}: {scheduled} scheduled calculations prepared.")
 
     previous = set()
 
@@ -699,17 +751,24 @@ def prepare():
         "paired_testsets": list(PAIRED),
         "cases": cases,
         "case_timeout": {
-            kind: {
-                setting: int(os.environ[
-                    f"CASE_TIMEOUT_{kind.upper()}_{label}"
-                ])
-                for setting, label in (("yes", "ON"), ("no", "OFF"))
-            }
-            for kind in ("dedicated", "shared")
-        } | {
             "small": {
                 p: int(os.environ["CASE_TIMEOUT_" + p.upper()])
                 for p in ("10k", "100k")
+            },
+            **{
+                p: {
+                    kind: {
+                        setting: int(os.environ[
+                            f"CASE_TIMEOUT_{p.upper()}_{kind.upper()}_{label}"
+                        ])
+                        for setting, label in (
+                            ("yes", "ON"),
+                            ("no", "OFF")
+                        )
+                    }
+                    for kind in ("dedicated", "shared")
+                }
+                for p in ("500k", "1M")
             }
         },
     })
@@ -743,26 +802,11 @@ def verify(full=False, task=None):
         "Invalid array mapping."
     )
 
-    limits = plan["case_timeout"]
-
-    require(
-        all(
-            0 < limits[k][e]
-            for k in ("dedicated", "shared")
-            for e in ("yes", "no")
-        )
-        and sum(limits["dedicated"].values()) <= 192*3600
-        and sum(limits["shared"].values()) <= 192*3600
-        and all(
-            0 < limits["small"][p] * len(combinations(p)) <= 192*3600
-            for p in ("10k", "100k")
-        ),
-        "Invalid array-task time budget."
-    )
+    content = group_text(plan)
 
     mapping = ROOT / "zzz.inputs/array_groups.tsv"
     if mapping.exists():
-        require(mapping.read_text() == group_text(plan), "Array mapping changed.")
+        require(mapping.read_text() == content, "Array mapping changed.")
     elif task is not None:
         raise RuntimeError("Missing array mapping.")
 

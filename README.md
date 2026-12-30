@@ -27,61 +27,44 @@ All six scoring methods are evaluated across ten cutoffs.
 HMS MPI EDS OFF calculations are excluded at 500k and 1M
 because of computational cost.
 
-The original nested molecular populations and historical
-experimental parameters are preserved.
+The original molecular populations and experimental parameters
+are preserved.
 
-All runtime measurements are generated using the new
-production executables.
+All runtime measurements use the optimized production executables.
 
 ## Execution
 
-Partition: rn-long-40core
+- Partition: rn-long-40core
+- MPI ranks: 40
+- Exclusive node allocation
+- All available node memory
+- Array tasks: 90
+- Maximum concurrent nodes: 8
+- Walltime: 8 days and 8 hours
 
-Exclusive nodes: 8 maximum concurrently
+HMS, VOL and Cartesian FPS use separate array tasks for the
+1M population.
 
-Array groups: 240
+TAN, FMS and MultiGrid FPS group all four populations by cutoff.
 
-Each group contains all scheduled execution modes for a
-single population, scoring method and cutoff.
+All execution modes for each population, method and cutoff
+are evaluated on the same node.
+
+No pilot calculations or continuation jobs are required.
 
 ## Workflow
 
     bash 001.prepare.sh
     bash 002.run.sh validate
-    bash 002.run.sh pilot
-    bash 003.live_performance_check.sh
-    bash 002.run.sh gate
     bash 002.run.sh submit
+    bash 003.live_performance_check.sh
     bash 004.analysis.sh --preliminary
     bash 004.analysis.sh
 
-The production pilot contains 27 of the 640 scheduled
-calculations. Completed pilot calculations are retained.
+Completed matched configurations are preserved during recovery.
+Partial configurations are archived before being rerun.
 
-Full submission requires byte-identical pilot outputs and
-same-node comparisons.
+    bash 002.run.sh resume
 
-Completed groups are preserved during recovery. Partial
-groups are archived and rerun.
-
-
-## Concurrent pilot and comprehensive execution
-
-If the final 10k HMS serial EDS OFF pilot calculation is
-still running, the remaining 613 calculations may be
-submitted using:
-
-    bash 002.run.sh parallel
-
-The completed pilot outputs are checked for scientific
-identity before submission. All seven pilot groups are
-excluded from the new array.
-
-The second array is limited to seven concurrent nodes
-while the remaining pilot calculation occupies one node.
-
-After pilot completion, run:
-
-    bash 002.run.sh gate
-
-All submitted arrays are tracked by the performance monitor.
+Final scientific validation compares the clustered MOL2 outputs
+across the applicable execution modes.
