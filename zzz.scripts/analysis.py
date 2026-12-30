@@ -20,6 +20,7 @@ PHASES = {
     "root_callbacks_seconds": "root island callbacks",
     "root_rescoring_seconds": "root rescoring",
     "root_final_output_seconds": "root final output",
+    "mpi_output_reload_seconds": "MPI output reload within final output",
 }
 
 PHASE_COLUMNS = list(PHASES) + [
@@ -298,6 +299,19 @@ def main(preliminary=False, same_node=False):
         workload = list(record["rank_workload"].values())
         phases["mpi_workload_balance"] = sum(workload)/(len(workload)*max(workload)) if workload and max(workload) else None
         phases["max_rank_evaluate_seconds"] = max((float(t[1]) for t in timings), default=None)
+        for label, key in (
+            ("evaluation", "max_rank_evaluate_seconds"),
+            ("exchange", "max_rank_exchange_seconds")
+        ):
+            found = re.findall(
+                rf"SMI MPI {label} min/mean/max seconds:\s*"
+                r"([0-9.eE+-]+)\s+([0-9.eE+-]+)\s+([0-9.eE+-]+)",
+                log
+            )
+
+            if found:
+                phases[key] = float(found[-1][2])
+
         a, b = phases["root_count_gather_seconds"], phases["root_result_payload_seconds"]
         phases["root_exchange_seconds"] = a+b if a is not None and b is not None else None
 
@@ -369,6 +383,11 @@ def main(preliminary=False, same_node=False):
     }
     specs = {
         "elapsed_seconds": "Walltime (s)",
+        "dock_elapsed_seconds": "DOCK elapsed time (s)",
+        "clustering_inclusive_seconds": "Inclusive clustering time (s)",
+        "root_final_output_seconds": "Final output time (s)",
+        "mpi_output_reload_seconds": "MPI output reload time (s)",
+        "root_rescoring_seconds": "Root rescoring time (s)",
         "clustering_exclusive_seconds": "Exclusive clustering time (s)",
         "similarity_calculations": "Similarity evaluations",
         "total_islands": "Number of islands",

@@ -70,10 +70,12 @@ def pairs(cases):
     for pair in result.values():
 
         sweep.require(
-            len(pair) == 2
-            and {c["eds_setting"] for c in pair}
-                == {"yes", "no"},
-            "Invalid EDS pair."
+            len(pair) == len(
+                sweep.combinations(pair[0]["testset"])
+            )
+            and {(c["mode"], c["eds_setting"]) for c in pair}
+                == set(sweep.combinations(pair[0]["testset"])),
+            "Invalid execution-mode group."
         )
 
     return list(result.values())
@@ -183,18 +185,90 @@ def pending(cases, plan):
     return keep, retry
 
 
-def prepare():
+PILOT = {
+    ("10k", "HMS_Islands", -4),
+    ("10k", "VOL_Islands", 1.0),
+    ("10k", "TAN_Islands", 0.7),
+    ("10k", "FMS_Islands", 0),
+    ("10k", "FPS_Cartesian_Islands", 0),
+    ("10k", "FPS_MultiGrid_Islands", 5),
+    ("100k", "FPS_MultiGrid_Islands", 5),
+}
+
+
+def pilot_groups(plan):
+    selected = {}
+
+    for group, cases in groups(plan).items():
+        c = cases[0]
+
+        if (
+            c["testset"],
+            c["method"],
+            float(c["cutoff"])
+        ) in PILOT:
+
+            selected[group] = cases
+
+    sweep.require(
+        len(selected) == 7
+        and sum(map(len, selected.values())) == 27,
+        "Incorrect production pilot."
+    )
+
+    return selected
+
+
+def gate():
+    plan = sweep.verify()
+
+    for group, cases in pilot_groups(plan).items():
+
+        sweep.require(
+            preserved(cases, plan),
+            f"Pilot group {group} incomplete."
+        )
+
+        records = [completed(c, plan) for c in cases]
+
+        for c, record in zip(cases, records):
+
+            sweep.require(
+                sweep.digest(
+                    ROOT / c["directory"] / "islands_clustered.mol2"
+                ) == record["mol2_sha256"],
+                f"Changed pilot output: {c['directory']}"
+            )
+
+        for key in (
+            "mol2_sha256",
+            "membership_sha256",
+            "total_islands"
+        ):
+            sweep.require(
+                len({r[key] for r in records}) == 1,
+                f"Scientific mismatch in pilot group {group}: {key}"
+            )
+
+        print(f"PASS: Production pilot group {group} is byte-identical.")
+
+    print("PASS: All 27 production pilot calculations verified.")
+
+
+def prepare(pilot=False):
 
     plan = sweep.verify()
 
     total = sum(not excluded(case) for case in plan["cases"])
-    sweep.require(total == 220, "Unexpected large-scale scope.")
+    sweep.require(total == sweep.NSCHEDULED, "Unexpected benchmark scope.")
 
     selected = []
     retained = 0
     scheduled = 0
 
-    for group, cases in groups(plan).items():
+    selected_groups = pilot_groups(plan) if pilot else groups(plan)
+
+    for group, cases in selected_groups.items():
 
         keep, retry = pending(cases, plan)
 
@@ -215,7 +289,7 @@ def prepare():
     )
 
     print(
-        f"Array tasks required: {len(selected)}/90",
+        f"Array tasks required: {len(selected)}/{len(selected_groups)}",
         file=sys.stderr
     )
 
@@ -266,12 +340,14 @@ def execute(group):
 if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["prepare", "run"])
+    parser.add_argument("action", choices=["prepare", "pilot", "gate", "run"])
     parser.add_argument("group", type=int, nargs="?")
 
     args = parser.parse_args()
 
-    if args.action == "prepare":
-        prepare()
+    if args.action in ("prepare", "pilot"):
+        prepare(pilot=args.action == "pilot")
+    elif args.action == "gate":
+        gate()
     else:
         sys.exit(execute(args.group))

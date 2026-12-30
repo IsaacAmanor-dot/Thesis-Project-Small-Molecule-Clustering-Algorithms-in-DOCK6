@@ -58,12 +58,12 @@ flock -n 9
 from pathlib import Path
 import sys
 sys.path.insert(0, "zzz.scripts")
-from sweep import PLAN, read, group_text, NCASES
+from sweep import PLAN, read, group_text, NARRAY, NSCHEDULED
 content = group_text(read(PLAN))
 path = Path("zzz.inputs/array_groups.tsv")
 if path.exists():
     assert path.read_text() == content
 else:
     path.write_text(content)
-print(f"PASS: 90 array tasks covering {NCASES} calculations.")
+print(f"PASS: {NARRAY} array groups covering {NSCHEDULED} scheduled calculations.")
 GROUPS

@@ -17,17 +17,30 @@ import time
 
 from collections import Counter
 from pathlib import Path
+from benchmark_scope import excluded
 
 ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "000.configuration.sh"
 PLAN = ROOT / "zzz.inputs/experiment.json"
 
-SIZES = {"500k": 500000, "1M": 1000000}
-PAIRED = ()
-NCASES = 240
-NGROUPS = 120
-NARRAY = 90
-MODES = ("mpi_eds_off", "mpi_eds_on")
+SIZES = {
+    "10k": 10000,
+    "100k": 100000,
+    "500k": 500000,
+    "1M": 1000000,
+}
+
+PAIRED = ("10k",)
+NCASES = 660
+NSCHEDULED = 640
+NGROUPS = NARRAY = 240
+
+MODES = (
+    "serial_eds_off",
+    "serial_eds_on",
+    "mpi_eds_off",
+    "mpi_eds_on",
+)
 
 DEDICATED = {
     "HMS_Islands",
@@ -39,11 +52,27 @@ def combinations(population):
     if population not in SIZES:
         raise ValueError(population)
 
-    return (("mpi_40", "yes"), ("mpi_40", "no"))
+    modes = [("mpi_40", "yes"), ("mpi_40", "no")]
+
+    if population in ("10k", "100k"):
+        modes.insert(0, ("serial", "yes"))
+
+    if population == "10k":
+        modes.append(("serial", "no"))
+
+    return tuple(modes)
+
 
 def case_timeout(plan, case):
+    pop = case["testset"]
+
+    if pop in ("10k", "100k"):
+        return plan["case_timeout"]["small"][pop]
+
     kind = "dedicated" if case["method"] in DEDICATED else "shared"
+
     return plan["case_timeout"][kind][case["eds_setting"]]
+
 
 def mode_label(mode, setting):
     return ("serial" if mode == "serial" else "mpi") + "_eds_" + (
@@ -52,59 +81,48 @@ def mode_label(mode, setting):
 
 def group_text(plan):
     groups = {}
-    configurations = {}
 
     for c in plan["cases"]:
-        key = (c["method"], str(c["cutoff"]))
-        configurations.setdefault(key, len(configurations))
-
-        population = c["testset"] if c["method"] in DEDICATED else ""
-
-        groups.setdefault((*key, population), []).append(c)
+        key = (c["testset"], c["method"], str(c["cutoff"]))
+        groups.setdefault(key, []).append(c)
 
     require(len(groups) == NARRAY, "Incorrect number of array groups.")
 
+    positions = {}
+
+    for pop, method, cutoff in groups:
+        key = (method, cutoff)
+        positions.setdefault(key, len(positions))
+
     rows = []
 
-    # Interleave methods to avoid starting only expensive HMS calculations.
-    def scheduling_order(key):
-        position = configurations[key[:2]]
-        return (
-            position % 10,
-            position // 10,
-            list(SIZES).index(key[2]) if key[2] else 0
-        )
+    for key in sorted(groups, key=lambda k: (
+            positions[k[1:]] % 10,
+            positions[k[1:]] // 10,
+            list(SIZES).index(k[0]))):
 
-    for key in sorted(groups, key=scheduling_order):
         cases = groups[key]
-        sizes = [key[2]] if key[2] else list(SIZES)
-
-        expected = {
-            (p, m, e)
-            for p in sizes
-            for m, e in combinations(p)
-        }
+        expected = combinations(key[0])
 
         require(len(cases) == len(expected) and {
-            (c["testset"], c["mode"], c["eds_setting"])
-            for c in cases
-        } == expected, "Incorrect array group.")
+            (c["mode"], c["eds_setting"]) for c in cases
+        } == set(expected), "Incorrect array group.")
 
-        # Complete EDS ON before attempting the expensive OFF baseline.
-        cases.sort(key=lambda c: (
-            combinations(c["testset"]).index((c["mode"], c["eds_setting"])),
-            list(SIZES).index(c["testset"])
-        ))
+        cases.sort(key=lambda c: expected.index(
+            (c["mode"], c["eds_setting"])))
 
         rows.append([c["task"] for c in cases])
 
     require(
         sorted(t for row in rows for t in row)
-        == list(range(1, NCASES+1)),
+        == list(range(1, NCASES + 1)),
         "Duplicate or missing tasks."
     )
 
-    return "".join("\t".join(map(str, row)) + "\n" for row in rows)
+    return "".join(
+        "\t".join(map(str, row)) + "\n"
+        for row in rows
+    )
 
 
 PARAM = "similarity_island_use_early_descriptor_screening"
@@ -256,131 +274,22 @@ def signature(path):
     return [s.st_size, s.st_mtime_ns, s.st_ino]
 
 
-def gate(binary_shas):
+def production(binary_shas):
+    expected = {
+        "dock6.serial": "db69c38a3ce1a96f38e07e2e095da557792ad802697f3e741140c94c953c55b1",
+        "dock6.mpi": "fa27bc59161cf7c23c06a9bfe125e9965fd553f3adb96b097b57bca159c82b57",
+    }
 
-    explicit = os.environ.get("REGRESSION_DIR")
-
-    if explicit:
-
-        candidates = [
-            Path(explicit) / "execution_plan.json"
-        ]
-
-    else:
-
-        base = Path(os.environ["THESIS_ROOT"])
-
-        patterns = (
-            "*/zzz.validation/2ITY_full_eds/execution_plan.json",
-            "*/*/zzz.validation/2ITY_full_eds/execution_plan.json",
-        )
-
-        candidates = sorted({
-            path
-            for pattern in patterns
-            for path in base.glob(pattern)
-        })
-
-    errors = []
-
-    for path in candidates:
-
-        try:
-
-            plan = read(path)
-
-            if any(plan["checksums"][n] != v for n, v in binary_shas.items()):
-                continue
-
-            require(
-                plan["system"] == "2ITY"
-                and plan["population"] == 5282
-                and plan["ranks"] == 40
-                and len(plan["cases"]) == 140
-                and plan["validation_calculations"] == 280,
-                "Incorrect regression design."
-            )
-
-            keys = set()
-
-            for case in plan["cases"]:
-
-                mode = case["mode"]
-
-                key = (
-                    case["method"],
-                    case["name"],
-                    mode,
-                )
-
-                require(key not in keys, "Duplicate case.")
-                keys.add(key)
-
-                require(
-                    mode in ("serial", "mpi_40"),
-                    "Incorrect regression mode."
-                )
-
-                name = (
-                    "dock6.serial" if mode == "serial"
-                    else "dock6.mpi"
-                )
-
-                for setting in ("yes", "no"):
-
-                    folder = (
-                        "eds_on" if setting == "yes"
-                        else "eds_off"
-                    )
-
-                    directory = (
-                        path.parent / folder / case["directory"]
-                    )
-
-                    record = read(
-                        directory / "validation.json"
-                    )
-
-                    require(
-                        record["identity"] == "PASS"
-                        and record["worker_log_cleanup"] == "PASS"
-                        and record["eds_setting"] == setting
-                        and record["mode"] == mode
-                        and record["method"] == case["method"]
-                        and record["configuration"] == case["name"]
-                        and record["population"] == 5282
-                        and record["binary_sha256"] == plan["checksums"][name]
-                        and record["reference_sha256"] == record["optimized_sha256"]
-                        and digest(directory / "islands_clustered.mol2")
-                            == record["optimized_sha256"],
-                        f"Invalid regression: {directory}"
-                    )
-
-            require(
-                len({(m,n) for m,n,_ in keys}) == 70
-                and all(
-                    (m,n,"serial") in keys
-                    and (m,n,"mpi_40") in keys
-                    for m,n,_ in keys
-                ),
-                "Incomplete four-way regression."
-            )
-
-            return {
-                "directory": str(path.parent),
-                "plan_sha256": digest(path),
-            }
-
-        except (OSError, ValueError, KeyError, RuntimeError) as error:
-
-            errors.append(f"{path}: {error}")
-
-    raise RuntimeError(
-        "No complete regression matches both production executables. "
-        "Set REGRESSION_DIR if necessary. "
-        + "; ".join(errors)
+    require(
+        binary_shas == expected,
+        "Incorrect production binary checksums."
     )
 
+    return {
+        "source_revision": "4a10959232accec6e24dc923a7b85f32fe55316f",
+        "validation": "Production pilot required before full submission",
+        "mpi_output_readers": 8,
+    }
 
 
 def prepare():
@@ -415,25 +324,27 @@ def prepare():
                 f"Incorrect production executable: {binary}")
         binary_shas[binary.name] = sha
 
-    previous_plan = read(
-        Path(os.environ["PREVIOUS_RUN"]) / "zzz.inputs/experiment.json"
-    )
+    historical = {}
 
-    require(
-        previous_plan["system"] == "1O86"
-        and previous_plan["ranks"] == 40
-        and len(previous_plan["cases"]) == 420
-        and all(
-            previous_plan["binaries"][mode]["sha256"]
-            == binary_shas[binary.name]
-            for mode, binary in binaries.items()
-        ),
-        "Previous experiment or executable provenance differs."
-    )
+    for variable, populations, count in (
+        ("PREVIOUS_RUN", ("10k", "100k"), 420),
+        ("LARGE_RUN", ("500k", "1M"), 240),
+    ):
+        previous = read(
+            Path(os.environ[variable]) / "zzz.inputs/experiment.json"
+        )
 
-    regression = gate(binary_shas)
+        require(
+            previous["system"] == "1O86"
+            and previous["ranks"] == 40
+            and len(previous["cases"]) == count,
+            f"Invalid historical manifest: {variable}"
+        )
 
-    print("PASS: Matching scientific regression verified.")
+        for pop in populations:
+            historical[pop] = previous
+
+    regression = production(binary_shas)
 
     manifests = {}
     metadata = {}
@@ -467,15 +378,24 @@ def prepare():
 
         metadata[name] = sample
 
-        for case in m["cases"]:
+        history = historical[name]
+        old_ligand = history["populations"][name]["ligand"]
 
-            p = folder / case["directory"] / "islands_clustered.mol2"
+        require(
+            history["assets"][old_ligand]["sha256"]
+            == sample["sample_sha256"],
+            f"Historical sample changed: {name}"
+        )
 
-            if p.is_file():
-                output_bytes += len(combinations(name)) * p.stat().st_size
+        count = 60 * len(combinations(name))
+
+        if name in ("500k", "1M"):
+            count -= 10
+
+        output_bytes += count * (folder / m["ligand"]).stat().st_size
 
     print(
-        f"Estimated new MOL2 output: "
+        f"Approximate MOL2 output (input-size proxy): "
         f"{output_bytes / 1024**4:.2f} TiB"
     )
 
@@ -567,6 +487,12 @@ def prepare():
             require(
                 not p.is_absolute() and ".." not in p.parts,
                 f"Invalid frozen asset: {p}"
+            )
+
+            require(
+                historical[name]["assets"][str(base / p)]["sha256"]
+                == checksum,
+                f"Historical input differs: {base / p}"
             )
 
             snapshot(source / p, base / p, checksum)
@@ -674,6 +600,17 @@ def prepare():
                         for key, value in p.items()
                     )
 
+                    prior = next(
+                        c for c in historical[name]["cases"]
+                        if c["testset"] == name
+                        and c["directory"] == str(dest)
+                    )
+
+                    require(
+                        prior["input"] == text,
+                        f"Historical calculation parameters differ: {dest}"
+                    )
+
                     folder = ROOT / dest
 
                     folder.mkdir(parents=True, exist_ok=True)
@@ -706,28 +643,9 @@ def prepare():
 
         print(f"PASS: {name}: {60 * len(combinations(name))} calculations prepared.")
 
-    sample = read(
-        old / "zzz.testset/100k/zzz.inputs/sampling.json"
-    )
+    previous = set()
 
-    previous_ligand = previous_plan["populations"]["100k"]["ligand"]
-
-    require(
-        sample["sample_sha256"]
-        == previous_plan["assets"][previous_ligand]["sha256"]
-        and sample["sample_population"] == 100000
-        and sample["original_relative_order_preserved"],
-        "Previous 100k sample differs."
-    )
-
-    previous = set(sample["selected_record_indices_1_based"])
-
-    require(
-        len(previous) == 100000,
-        "Invalid 100k sample indices."
-    )
-
-    reference = sample["source_sha256"]
+    reference = metadata["10k"]["source_sha256"]
 
     for name, n in SIZES.items():
 
@@ -775,7 +693,7 @@ def prepare():
         "binaries": frozen_binaries,
         "configuration_sha256": digest(CONFIG),
         "code_sha256": digest(Path(__file__)),
-        "regression": regression,
+        "production": regression,
         "assets": assets,
         "populations": populations,
         "paired_testsets": list(PAIRED),
@@ -788,11 +706,16 @@ def prepare():
                 for setting, label in (("yes", "ON"), ("no", "OFF"))
             }
             for kind in ("dedicated", "shared")
+        } | {
+            "small": {
+                p: int(os.environ["CASE_TIMEOUT_" + p.upper()])
+                for p in ("10k", "100k")
+            }
         },
     })
 
-    print("PASS: Nested 100k, 500k and 1M populations verified.")
-    print(f"PASS: {NCASES} calculations and {NGROUPS} matched configurations prepared.")
+    print("PASS: All four nested molecular populations verified.")
+    print(f"PASS: {NSCHEDULED} scheduled calculations, 20 exclusions, {NGROUPS} groups.")
 
 
 def verify(full=False, task=None):
@@ -810,6 +733,11 @@ def verify(full=False, task=None):
         and [c["task"] for c in plan["cases"]]
             == list(range(1, NCASES + 1))
         and plan["paired_testsets"] == list(PAIRED)
+        and sum(not excluded(c) for c in plan["cases"]) == NSCHEDULED
+        and plan["production"] == production({
+            Path(v["path"]).name: v["sha256"]
+            for v in plan["binaries"].values()
+        })
         and Counter((c["testset"], c["mode"], c["eds_setting"]) for c in plan["cases"])
             == Counter({(p, m, e): 60 for p in SIZES for m, e in combinations(p)}),
         "Invalid array mapping."
@@ -824,7 +752,11 @@ def verify(full=False, task=None):
             for e in ("yes", "no")
         )
         and sum(limits["dedicated"].values()) <= 192*3600
-        and 2*sum(limits["shared"].values()) <= 192*3600,
+        and sum(limits["shared"].values()) <= 192*3600
+        and all(
+            0 < limits["small"][p] * len(combinations(p)) <= 192*3600
+            for p in ("10k", "100k")
+        ),
         "Invalid array-task time budget."
     )
 
@@ -877,6 +809,9 @@ def run(task):
     plan = verify(task=task)
 
     case = plan["cases"][task - 1]
+
+    require(not excluded(case), "Excluded calculation must not run.")
+
     binary = plan["binaries"][case["mode"]]
     require(digest(ROOT / binary["path"]) == binary["sha256"],
             "Executable checksum mismatch.")
@@ -919,7 +854,16 @@ def run(task):
     else:
         cmd = [str(Path(os.environ["MPI_HOME"]) / "bin/mpiexec"),
                "-launcher", "fork", "-hosts", socket.gethostname().split(".")[0],
-               "-n", "40"] + application
+               "-bind-to", "none", "-n", "40"] + application
+
+    env = os.environ.copy()
+
+    env.pop("SMI_OUTPUT_THREADS", None)
+
+    if ranks > 1:
+        env["SMI_OUTPUT_THREADS"] = str(
+            plan["production"]["mpi_output_readers"]
+        )
 
     data = {
         "status": "running",
@@ -955,6 +899,7 @@ def run(task):
                     str(case_timeout(plan, case)),
                 ] + cmd,
                 cwd=folder,
+                env=env,
                 stdout=log,
                 stderr=subprocess.STDOUT
             )
@@ -981,6 +926,20 @@ def run(task):
         data.update(
             collect(case, {**population, "ranks": ranks})
         )
+
+        if ranks > 1:
+            log = (folder / "islands.out").read_text()
+
+            require(
+                re.search(
+                    r"^SMI output readers:\s*8\s*$",
+                    log,
+                    re.MULTILINE
+                ),
+                "Optimized MPI output readers not confirmed."
+            )
+
+            data["output_readers"] = 8
 
         data["mol2_sha256"] = digest(
             folder / "islands_clustered.mol2"

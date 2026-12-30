@@ -26,7 +26,8 @@ echo "MPI runtime preflight: $(hostname)"
 
 for PROGRAM in \
     "$MPI_HOME/bin/mpiexec" \
-    "$WORK_ROOT/zzz.executables/dock6.mpi"
+    "$WORK_ROOT/zzz.executables/dock6.mpi" \
+    "$WORK_ROOT/zzz.executables/dock6.serial"
 do
 
     test -x "$PROGRAM"
@@ -44,6 +45,7 @@ done
 timeout 120 "$MPI_HOME/bin/mpiexec" \
     -launcher fork \
     -hosts "$(hostname -s)" \
+    -bind-to none \
     -n "$MPI_RANKS" \
     /bin/true
 

@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, "zzz.scripts")
-from sweep import SIZES, NCASES, MODES, combinations, mode_label
+from sweep import SIZES, NCASES, NARRAY, NSCHEDULED, MODES, combinations, mode_label
 from benchmark_scope import excluded
 
 plan = json.loads(
@@ -45,6 +45,21 @@ job = (
     else ""
 )
 
+job_ids = set()
+
+for receipt_path in (
+    Path("zzz.logs/submission_history.txt"),
+    receipt
+):
+
+    if receipt_path.is_file():
+
+        job_ids.update(
+            line.strip().split(";")[0]
+            for line in receipt_path.read_text().splitlines()
+            if line.strip()
+        )
+
 active = {}
 available = True
 
@@ -65,7 +80,8 @@ try:
 
             identifier, state, node = line.strip().split("|", 2)
 
-            active[identifier] = (state, node)
+            if identifier.split("_", 1)[0] in job_ids:
+                active[identifier] = (state, node)
 
 except (OSError, subprocess.CalledProcessError):
 
@@ -97,7 +113,7 @@ scheduled_counts = Counter(
 )
 
 planned = sum(scheduled_counts.values())
-assert planned == 220
+assert planned == NSCHEDULED
 
 running = []
 excluded_running = []
@@ -140,7 +156,19 @@ for case in plan["cases"]:
         else {}
     )
 
-    identifier = f"{job}_{mapping[case['task']]}"
+    group = mapping[case["task"]]
+
+    matching = [
+        identifier for identifier in active
+        if identifier.endswith(f"_{group}")
+    ]
+
+    if len(matching) > 1:
+        raise RuntimeError(f"Overlapping array groups: {matching}")
+
+    identifier = (
+        matching[0] if matching else f"{job}_{group}"
+    )
 
     queue_state, node = active.get(
         identifier, ("", "")
@@ -153,7 +181,7 @@ for case in plan["cases"]:
         if (
             queue_state == "RUNNING"
             and data.get("status") == "running"
-            and str(data.get("array_job_id")) == job
+            and str(data.get("array_job_id")) == identifier.split("_")[0]
             and str(data.get("array_task_id")) == str(mapping[case["task"]])
         ):
             excluded_running.append(identifier)
@@ -233,10 +261,10 @@ for case in plan["cases"]:
         ))
 
 
-print("\nCOMPREHENSIVE LARGE-SCALE MPI EDS BENCHMARK")
-print(f"1O86 | {planned} scheduled calculations | MPI-40 | Array: {job or 'Not submitted'}")
+print("\nFINAL COMPREHENSIVE SERIAL AND MPI EDS BENCHMARK")
+print(f"1O86 | {planned} scheduled calculations | MPI-40 | Arrays: {', '.join(sorted(job_ids)) or 'Not submitted'}")
 print(f"Excluded HMS MPI EDS OFF: {NCASES-planned}")
-print("90 tasks | Maximum concurrent nodes: 8\n")
+print(f"{NARRAY} groups | Maximum concurrent nodes: 8\n")
 header = f"{'Population':<12}" + "".join(f"{m:>18}" for m in MODES) + f"{'Progress':>12}"
 print(header)
 print("-" * len(header))
@@ -253,7 +281,7 @@ print("-" * len(header))
 print(f"Completed: {total['D']}/{planned} | Running: {total['R']} | Waiting: {total['W']}")
 print(f"Ready: {total['A']} | Failed: {total['F']} | Timeout: {total['T']} | Incomplete: {total['I']}")
 print(f"Missing: {total['M']} | Unknown: {total['?']} | Progress: {100*total['D']/planned:.2f}%")
-print("\nCell order: mpi_eds_off / mpi_eds_on")
+print("\nCell order: " + " / ".join(MODES))
 print("D=Done R=Running W=Waiting A=Ready F=Failed T=Timeout I=Incomplete M=Missing ?=Unknown -=Not scheduled")
 for pop in populations:
     print(f"\nTESTSET: {pop}")
@@ -272,7 +300,7 @@ if not running:
     print("No calculations currently running.")
 if excluded_running:
     print("Excluded legacy calculations still running: " + ", ".join(excluded_running))
-    print("Use stop_excluded_hms.py to terminate only those tasks.")
+    print("ERROR: Excluded case should never be executed.")
 if not available:
     print("WARNING: Scheduler status unavailable.")
 PY

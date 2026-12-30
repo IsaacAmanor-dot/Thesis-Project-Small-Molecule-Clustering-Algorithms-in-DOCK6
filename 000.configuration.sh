@@ -8,18 +8,19 @@ export THESIS_ROOT="/gpfs/scratch/iamanor/Thesis_Projects/001_Similarity_Islands
 
 export OLD_RUN="$THESIS_ROOT/001_24_12_2026_Parameter_Sweep"
 
-export BUILD_ROOT="$PROJECT_ROOT/013_SMI_VOL_EDS/zzz.build/mpi_eds_optimized"
+export BUILD_ROOT="$PROJECT_ROOT/014_SMI_EDS_Output_Optimization/zzz.build/production_4a109592"
 
 export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
 export DOCK_SERIAL="$BUILD_ROOT/executables/dock6.serial"
 
-# Discover the completed regression using the executable checksum.
-export REGRESSION_DIR="$THESIS_ROOT/004_29_12_2026_MPI_EDS_Regression/DOCK6-Similarity-Island-Regression-and-Benchmarking-Test-Suit/zzz.validation/2ITY_full_eds"
-
 export SYSTEM="1O86"
-export TESTSETS="500k 1M"
-export PAIRED_TESTSETS=""
+export TESTSETS="10k 100k 500k 1M"
+export PAIRED_TESTSETS="10k"
 export PREVIOUS_RUN="$THESIS_ROOT/005_29_12_2026_100k_Four_Way_MPI_EDS_Benchmark/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6"
+
+export LARGE_RUN="$THESIS_ROOT/006_29_12_2026_Large_Scale_MPI_EDS_Benchmark/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6"
+
+export SMI_OUTPUT_THREADS=8
 
 export PARTITION="rn-long-40core"
 export WALLTIME="8-08:00:00"
@@ -28,6 +29,9 @@ export CASE_TIMEOUT_DEDICATED_ON=172800
 export CASE_TIMEOUT_DEDICATED_OFF=518400
 export CASE_TIMEOUT_SHARED_ON=86400
 export CASE_TIMEOUT_SHARED_OFF=259200
+
+export CASE_TIMEOUT_10K=43200
+export CASE_TIMEOUT_100K=172800
 
 export MPI_RANKS=40
 
