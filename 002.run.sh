@@ -32,14 +32,14 @@ exec 8>zzz.logs/submission.lock
 flock -n 8
 
 test ! -s zzz.logs/submission.txt
-test "$(wc -l < zzz.inputs/array_groups.tsv)" -eq 60
+test "$(wc -l < zzz.inputs/array_groups.tsv)" -eq 90
 
 echo "Verifying prepared experimental assets..."
 
 "$PYTHON" zzz.scripts/sweep.py verify
 
 JOB_ID=$(sbatch --parsable \
-    --array=1-60%8 \
+    --array=1-90%8 \
     --partition="$PARTITION" \
     --nodes=1 \
     --ntasks=1 \
@@ -47,7 +47,7 @@ JOB_ID=$(sbatch --parsable \
     --exclusive \
     --mem=0 \
     --time="$WALLTIME" \
-    --job-name=SMI_10K_100K \
+    --job-name=SMI_500K_1M \
     --chdir="$WORK_ROOT" \
     --output=zzz.logs/sweep_%A_%a.out \
     --error=zzz.logs/sweep_%A_%a.err \
@@ -56,6 +56,6 @@ JOB_ID=$(sbatch --parsable \
 printf '%s\n' "$JOB_ID" > zzz.logs/submission.txt
 
 echo "Submitted: $JOB_ID"
-echo "Array tasks: 60"
-echo "Calculations: 420"
+echo "Array tasks: 90"
+echo "Calculations: 240"
 echo "Maximum concurrent nodes: 8"

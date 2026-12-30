@@ -17,13 +17,17 @@ export DOCK_SERIAL="$BUILD_ROOT/executables/dock6.serial"
 export REGRESSION_DIR="$THESIS_ROOT/004_29_12_2026_MPI_EDS_Regression/DOCK6-Similarity-Island-Regression-and-Benchmarking-Test-Suit/zzz.validation/2ITY_full_eds"
 
 export SYSTEM="1O86"
-export TESTSETS="10k 100k"
-export PAIRED_TESTSETS="10k"
+export TESTSETS="500k 1M"
+export PAIRED_TESTSETS=""
+export PREVIOUS_RUN="$THESIS_ROOT/005_29_12_2026_100k_Four_Way_MPI_EDS_Benchmark/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6"
 
 export PARTITION="rn-long-40core"
 export WALLTIME="8-08:00:00"
-export CASE_TIMEOUT_10K=43200
-export CASE_TIMEOUT_100K=172800
+# Maximum aggregate application time per array task: 192 hours.
+export CASE_TIMEOUT_DEDICATED_ON=172800
+export CASE_TIMEOUT_DEDICATED_OFF=518400
+export CASE_TIMEOUT_SHARED_ON=86400
+export CASE_TIMEOUT_SHARED_OFF=259200
 
 export MPI_RANKS=40
 

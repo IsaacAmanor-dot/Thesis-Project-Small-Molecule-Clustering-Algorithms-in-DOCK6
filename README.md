@@ -1,13 +1,18 @@
-# Similarity Islands MPI and EDS Benchmark
+# Similarity Islands Large-Scale MPI EDS Benchmark
 
-1O86 intermediate-scale benchmark using the regression-validated DOCK6
-executables and the original nested molecular samples.
+Comprehensive evaluation of Early Descriptor Screening (EDS)
+and MPI scalability in DOCK6 using the 1O86 molecular system.
 
-- 10k: serial and MPI-40, EDS ON/OFF (240 calculations).
-- 100k: serial EDS ON and MPI-40 EDS ON/OFF (180 calculations).
-- Six methods, ten cutoffs each, 60 same-node Slurm array tasks.
-- rn-long-40core, up to eight concurrent nodes.
-- Per-calculation limits: 12 hours (10k) and 48 hours (100k).
+## Experimental design
+
+- Populations: 500k and 1M.
+- Six clustering methods with ten cutoffs each.
+- MPI-40 with EDS ON and OFF.
+- 240 calculations and 120 matched comparisons.
+- 90 Slurm array tasks with eight concurrent exclusive nodes.
+- Partition: rn-long-40core.
+- MPI EDS OFF serves as the performance baseline.
+- Existing 10k and 100k benchmark results are preserved separately.
 
 ## Execution
 
@@ -17,5 +22,13 @@ executables and the original nested molecular samples.
     bash 004.analysis.sh --preliminary
     bash 004.analysis.sh
 
-Only scientifically identical same-node groups contribute to speedup
-estimates. No serial EDS OFF calculations are scheduled at 100k.
+## Scheduling
+
+HMS, VOL and Cartesian FPS use separate population pairs.
+
+TAN, FMS and MultiGrid FPS evaluate both populations within
+the same array task.
+
+EDS ON calculations precede EDS OFF calculations.
+Timed-out calculations are recorded separately and excluded
+from completed scientifically validated speedup comparisons.

@@ -210,9 +210,9 @@ for case in plan["cases"]:
         ))
 
 
-print("\nCOMPREHENSIVE SERIAL AND MPI EDS BENCHMARK")
+print("\nCOMPREHENSIVE LARGE-SCALE MPI EDS BENCHMARK")
 print(f"1O86 | {NCASES} calculations | MPI-40 | Array: {job or 'Not submitted'}")
-print("60 tasks | Maximum concurrent nodes: 8\n")
+print("90 tasks | Maximum concurrent nodes: 8\n")
 header = f"{'Population':<12}" + "".join(f"{m:>18}" for m in MODES) + f"{'Progress':>12}"
 print(header)
 print("-" * len(header))
@@ -229,7 +229,7 @@ print("-" * len(header))
 print(f"Completed: {total['D']}/{NCASES} | Running: {total['R']} | Waiting: {total['W']}")
 print(f"Ready: {total['A']} | Failed: {total['F']} | Timeout: {total['T']} | Incomplete: {total['I']}")
 print(f"Missing: {total['M']} | Unknown: {total['?']} | Progress: {100*total['D']/NCASES:.2f}%")
-print("\nCell order: serial_eds_off / serial_eds_on / mpi_eds_off / mpi_eds_on")
+print("\nCell order: mpi_eds_off / mpi_eds_on")
 print("D=Done R=Running W=Waiting A=Ready F=Failed T=Timeout I=Incomplete M=Missing ?=Unknown -=Not scheduled")
 for pop in populations:
     print(f"\nTESTSET: {pop}")

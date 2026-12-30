@@ -10,7 +10,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from sweep import ROOT, METHODS, SIZES, MODES, NCASES, NGROUPS, combinations, mode_label, read, require, verify
+from sweep import case_timeout, ROOT, METHODS, SIZES, MODES, NCASES, NGROUPS, combinations, mode_label, read, require, verify
 
 PHASES = {
     "input_preparation_seconds": "input preparation",
@@ -155,6 +155,7 @@ def main(preliminary=False, same_node=False):
     plan = verify(full=True)
 
     rows = []
+    statuses = []
     ranks = []
     pairs = {}
 
@@ -175,12 +176,21 @@ def main(preliminary=False, same_node=False):
 
         path = folder / "statistics.json"
 
-        if not path.is_file():
-            continue
+        record = read(path) if path.is_file() else {}
 
-        record = read(path)
+        statuses.append({
+            "testset": case["testset"],
+            "method": case["method"],
+            "cutoff": case["cutoff"],
+            "execution_mode": case["execution_mode"],
+            "status": record.get("status", "not_completed"),
+            "elapsed_seconds": record.get("elapsed_seconds"),
+            "timeout_seconds": case_timeout(plan, case),
+            "node": record.get("node"),
+            "error": record.get("error"),
+        })
 
-        if record["status"] != "completed":
+        if record.get("status") != "completed":
             continue
 
         require(
@@ -307,6 +317,7 @@ def main(preliminary=False, same_node=False):
         compared.append(result)
 
     out = OUT / ("preliminary" if preliminary else "final")
+    csvfile(out / "case_status.csv", statuses)
     csvfile(out / "run_statistics.csv", rows)
     csvfile(out / "mpi_rank_timings.csv", ranks)
     csvfile(out / "matched_statistics.csv", compared)

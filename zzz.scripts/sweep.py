@@ -22,17 +22,28 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "000.configuration.sh"
 PLAN = ROOT / "zzz.inputs/experiment.json"
 
-SIZES = {"10k": 10000, "100k": 100000}
-PAIRED = ("10k",)
-NCASES = 420
+SIZES = {"500k": 500000, "1M": 1000000}
+PAIRED = ()
+NCASES = 240
 NGROUPS = 120
-MODES = ("serial_eds_off", "serial_eds_on", "mpi_eds_off", "mpi_eds_on")
+NARRAY = 90
+MODES = ("mpi_eds_off", "mpi_eds_on")
+
+DEDICATED = {
+    "HMS_Islands",
+    "VOL_Islands",
+    "FPS_Cartesian_Islands",
+}
 
 def combinations(population):
-    modes = [("serial", "yes"), ("mpi_40", "yes"), ("mpi_40", "no")]
-    if population == "10k":
-        modes.append(("serial", "no"))
-    return tuple(modes)
+    if population not in SIZES:
+        raise ValueError(population)
+
+    return (("mpi_40", "yes"), ("mpi_40", "no"))
+
+def case_timeout(plan, case):
+    kind = "dedicated" if case["method"] in DEDICATED else "shared"
+    return plan["case_timeout"][kind][case["eds_setting"]]
 
 def mode_label(mode, setting):
     return ("serial" if mode == "serial" else "mpi") + "_eds_" + (
@@ -41,22 +52,58 @@ def mode_label(mode, setting):
 
 def group_text(plan):
     groups = {}
+    configurations = {}
+
     for c in plan["cases"]:
-        groups.setdefault((c["method"], str(c["cutoff"])), []).append(c)
-    require(len(groups) == 60, "Incorrect number of array groups.")
-    expected = {(p, m, e) for p in SIZES for m, e in combinations(p)}
+        key = (c["method"], str(c["cutoff"]))
+        configurations.setdefault(key, len(configurations))
+
+        population = c["testset"] if c["method"] in DEDICATED else ""
+
+        groups.setdefault((*key, population), []).append(c)
+
+    require(len(groups) == NARRAY, "Incorrect number of array groups.")
+
     rows = []
-    for cases in groups.values():
-        require(len(cases) == 7 and {
-            (c["testset"], c["mode"], c["eds_setting"]) for c in cases
+
+    # Interleave methods to avoid starting only expensive HMS calculations.
+    def scheduling_order(key):
+        position = configurations[key[:2]]
+        return (
+            position % 10,
+            position // 10,
+            list(SIZES).index(key[2]) if key[2] else 0
+        )
+
+    for key in sorted(groups, key=scheduling_order):
+        cases = groups[key]
+        sizes = [key[2]] if key[2] else list(SIZES)
+
+        expected = {
+            (p, m, e)
+            for p in sizes
+            for m, e in combinations(p)
+        }
+
+        require(len(cases) == len(expected) and {
+            (c["testset"], c["mode"], c["eds_setting"])
+            for c in cases
         } == expected, "Incorrect array group.")
+
+        # Complete EDS ON before attempting the expensive OFF baseline.
         cases.sort(key=lambda c: (
-            list(SIZES).index(c["testset"]),
-            combinations(c["testset"]).index((c["mode"], c["eds_setting"]))
+            combinations(c["testset"]).index((c["mode"], c["eds_setting"])),
+            list(SIZES).index(c["testset"])
         ))
+
         rows.append([c["task"] for c in cases])
-    require(sorted(t for row in rows for t in row) ==
-            list(range(1, NCASES+1)), "Duplicate or missing tasks.")
+
+    require(
+        sorted(t for row in rows for t in row)
+        == list(range(1, NCASES+1)),
+        "Duplicate or missing tasks."
+    )
+
     return "".join("\t".join(map(str, row)) + "\n" for row in rows)
 
 
@@ -368,6 +415,22 @@ def prepare():
                 f"Incorrect production executable: {binary}")
         binary_shas[binary.name] = sha
 
+    previous_plan = read(
+        Path(os.environ["PREVIOUS_RUN"]) / "zzz.inputs/experiment.json"
+    )
+
+    require(
+        previous_plan["system"] == "1O86"
+        and previous_plan["ranks"] == 40
+        and len(previous_plan["cases"]) == 420
+        and all(
+            previous_plan["binaries"][mode]["sha256"]
+            == binary_shas[binary.name]
+            for mode, binary in binaries.items()
+        ),
+        "Previous experiment or executable provenance differs."
+    )
+
     regression = gate(binary_shas)
 
     print("PASS: Matching scientific regression verified.")
@@ -643,9 +706,28 @@ def prepare():
 
         print(f"PASS: {name}: {60 * len(combinations(name))} calculations prepared.")
 
-    previous = set()
+    sample = read(
+        old / "zzz.testset/100k/zzz.inputs/sampling.json"
+    )
 
-    reference = metadata["10k"]["source_sha256"]
+    previous_ligand = previous_plan["populations"]["100k"]["ligand"]
+
+    require(
+        sample["sample_sha256"]
+        == previous_plan["assets"][previous_ligand]["sha256"]
+        and sample["sample_population"] == 100000
+        and sample["original_relative_order_preserved"],
+        "Previous 100k sample differs."
+    )
+
+    previous = set(sample["selected_record_indices_1_based"])
+
+    require(
+        len(previous) == 100000,
+        "Invalid 100k sample indices."
+    )
+
+    reference = sample["source_sha256"]
 
     for name, n in SIZES.items():
 
@@ -698,11 +780,18 @@ def prepare():
         "populations": populations,
         "paired_testsets": list(PAIRED),
         "cases": cases,
-        "case_timeout": {"10k": int(os.environ["CASE_TIMEOUT_10K"]),
-                         "100k": int(os.environ["CASE_TIMEOUT_100K"])},
+        "case_timeout": {
+            kind: {
+                setting: int(os.environ[
+                    f"CASE_TIMEOUT_{kind.upper()}_{label}"
+                ])
+                for setting, label in (("yes", "ON"), ("no", "OFF"))
+            }
+            for kind in ("dedicated", "shared")
+        },
     })
 
-    print("PASS: Nested 10k and 100k populations preserved.")
+    print("PASS: Nested 100k, 500k and 1M populations verified.")
     print(f"PASS: {NCASES} calculations and {NGROUPS} matched configurations prepared.")
 
 
@@ -724,6 +813,19 @@ def verify(full=False, task=None):
         and Counter((c["testset"], c["mode"], c["eds_setting"]) for c in plan["cases"])
             == Counter({(p, m, e): 60 for p in SIZES for m, e in combinations(p)}),
         "Invalid array mapping."
+    )
+
+    limits = plan["case_timeout"]
+
+    require(
+        all(
+            0 < limits[k][e]
+            for k in ("dedicated", "shared")
+            for e in ("yes", "no")
+        )
+        and sum(limits["dedicated"].values()) <= 192*3600
+        and 2*sum(limits["shared"].values()) <= 192*3600,
+        "Invalid array-task time budget."
     )
 
     mapping = ROOT / "zzz.inputs/array_groups.tsv"
@@ -850,7 +952,7 @@ def run(task):
             proc = subprocess.run(
                 [
                     "timeout", "--kill-after=15s",
-                    str(plan["case_timeout"][case["testset"]]),
+                    str(case_timeout(plan, case)),
                 ] + cmd,
                 cwd=folder,
                 stdout=log,

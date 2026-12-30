@@ -65,5 +65,5 @@ if path.exists():
     assert path.read_text() == content
 else:
     path.write_text(content)
-print(f"PASS: 60 array tasks covering {NCASES} calculations.")
+print(f"PASS: 90 array tasks covering {NCASES} calculations.")
 GROUPS

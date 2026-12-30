@@ -25,7 +25,7 @@ flock -n 9
 read -ra TASKS <<< "$(sed -n "${SLURM_ARRAY_TASK_ID}p" \
     zzz.inputs/array_groups.tsv)"
 
-test "${#TASKS[@]}" -eq 7
+[[ "${#TASKS[@]}" -eq 2 || "${#TASKS[@]}" -eq 4 ]]
 
 FAILED=0
 
