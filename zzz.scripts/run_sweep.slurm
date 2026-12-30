@@ -19,29 +19,40 @@ unset SMI_MPI_RESULT_EXCHANGE
 
 hash -r
 
-exec 9>"zzz.logs/group_${SLURM_ARRAY_TASK_ID}.lock"
-flock -n 9
 
-read -ra TASKS <<< "$(sed -n "${SLURM_ARRAY_TASK_ID}p" \
-    zzz.inputs/array_groups.tsv)"
+# Check the runtime on the allocated compute node.
 
-[[ "${#TASKS[@]}" -eq 2 || "${#TASKS[@]}" -eq 4 ]]
+echo "MPI runtime preflight: $(hostname)"
 
-FAILED=0
+for PROGRAM in \
+    "$MPI_HOME/bin/mpiexec" \
+    "$WORK_ROOT/zzz.executables/dock6.mpi"
+do
 
-for TASK in "${TASKS[@]}"; do
+    test -x "$PROGRAM"
 
-    echo "Calculation: $TASK"
-    echo "Node: $(hostname)"
-    echo "Started: $(date)"
+    DEPENDENCIES=$(ldd "$PROGRAM")
+    printf '%s\n' "$DEPENDENCIES"
 
-    if "$PYTHON" -u zzz.scripts/sweep.py run "$TASK"; then
-        echo "Completed: $TASK"
-    else
-        echo "Failed: $TASK" >&2
-        FAILED=1
+    if grep -q "not found" <<< "$DEPENDENCIES"; then
+        echo "ERROR: Unresolved runtime dependency." >&2
+        exit 1
     fi
 
 done
 
-exit "$FAILED"
+timeout 120 "$MPI_HOME/bin/mpiexec" \
+    -launcher fork \
+    -hosts "$(hostname -s)" \
+    -n "$MPI_RANKS" \
+    /bin/true
+
+echo "PASS: MPI launcher preflight."
+
+# Prevent overlapping execution of the same array group.
+
+exec 9>"zzz.logs/group_${SLURM_ARRAY_TASK_ID}.lock"
+flock -n 9
+
+exec "$PYTHON" -u zzz.scripts/recovery.py \
+    run "$SLURM_ARRAY_TASK_ID"

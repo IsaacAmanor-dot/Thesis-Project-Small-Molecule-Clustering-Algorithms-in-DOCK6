@@ -17,10 +17,14 @@ case "${1:-submit}" in
         exit 0
         ;;
 
+    resume)
+        exec bash zzz.scripts/resume.sh
+        ;;
+
     submit) ;;
 
     *)
-        echo "Usage: bash 002.run.sh [submit|validate]"
+        echo "Usage: bash 002.run.sh [submit|resume|validate]"
         exit 1
         ;;
 

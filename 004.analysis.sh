@@ -6,4 +6,11 @@ cd "$(dirname "$(realpath "$0")")"
 
 source 000.configuration.sh
 
-exec "$PYTHON" zzz.scripts/analysis.py "$@"
+if [[ "${1:-}" == "--large-only" ]]; then
+
+    shift
+    exec "$PYTHON" zzz.scripts/analysis.py "$@"
+
+fi
+
+exec "$PYTHON" zzz.scripts/combined_analysis.py "$@"
