@@ -18,14 +18,17 @@ MPI output reconstruction threads: 8
 |---|---:|---:|---:|---:|---:|
 | 10k | 60 | 60 | 60 | 60 | 240 |
 | 100k | 0 | 60 | 60 | 60 | 180 |
-| 500k | 0 | 0 | 50 | 60 | 110 |
-| 1M | 0 | 0 | 50 | 60 | 110 |
-| Total | 60 | 120 | 220 | 240 | 640 |
+| 500k | 0 | 0 | 0 | 60 | 60 |
+| 1M | 0 | 0 | 0 | 60 | 60 |
+| Total | 60 | 120 | 120 | 240 | 540 |
 
 All six scoring methods are evaluated across ten cutoffs.
 
-HMS MPI EDS OFF calculations are excluded at 500k and 1M
-because of computational cost.
+All MPI EDS OFF calculations are excluded at 500k and 1M
+because of computational cost. The original 20 HMS exclusions
+are extended by 100 cases. Existing excluded results are retained
+but omitted from the primary benchmark analysis. Large-scale runs
+measure MPI EDS ON scalability, not matched EDS speedup.
 
 The original molecular populations and experimental parameters
 are preserved.

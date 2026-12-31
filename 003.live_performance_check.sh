@@ -263,7 +263,7 @@ for case in plan["cases"]:
 
 print("\nFINAL COMPREHENSIVE SERIAL AND MPI EDS BENCHMARK")
 print(f"1O86 | {planned} scheduled calculations | MPI-40 | Arrays: {', '.join(sorted(job_ids)) or 'Not submitted'}")
-print(f"Excluded HMS MPI EDS OFF: {NCASES-planned}")
+print(f"Excluded large-scale MPI EDS OFF: {NCASES-planned}")
 print(f"{NARRAY} groups | Maximum concurrent nodes: 8\n")
 header = f"{'Population':<12}" + "".join(f"{m:>18}" for m in MODES) + f"{'Progress':>12}"
 print(header)

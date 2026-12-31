@@ -3,6 +3,8 @@
 import argparse
 import datetime
 import subprocess
+import shutil
+import tempfile
 import sys
 
 from collections import defaultdict
@@ -105,21 +107,48 @@ def preserved(pair, plan):
     )
 
 
-def archive(case, stamp):
+def rewritten_input(case, plan):
 
     folder = ROOT / case["directory"]
+    inp = folder / "islands.in"
+
+    if inp.is_file() and inp.read_text() == case["input"]:
+        return False
+
+    stats = folder / "statistics.json"
 
     sweep.require(
-        (folder / "islands.in").read_text() == case["input"],
-        f"Changed prepared input: {folder}"
+        case["mode"] == "serial" and stats.is_file(),
+        f"Unexpected prepared input change: {folder}"
     )
+
+    record = sweep.read(stats)
+
+    sweep.require(
+        record.get("task") == case["task"]
+        and record.get("mode") == case["mode"]
+        and record.get("execution_mode") == case["execution_mode"]
+        and record.get("binary_sha256")
+            == plan["binaries"][case["mode"]]["sha256"],
+        f"Cannot verify previous serial attempt: {folder}"
+    )
+
+    return True
+
+
+def archive(case, stamp, plan):
+
+    folder = ROOT / case["directory"]
+    inp = folder / "islands.in"
+
+    changed = rewritten_input(case, plan)
 
     outputs = [
         p for p in folder.iterdir()
         if p.name != "islands.in"
     ]
 
-    if not outputs:
+    if not outputs and not changed:
         return
 
     destination = (
@@ -129,13 +158,37 @@ def archive(case, stamp):
 
     destination.mkdir(parents=True, exist_ok=False)
 
-    for path in outputs:
-        path.rename(destination / path.name)
+    if changed:
+
+        # DOCK serial rewrites its input with the used parameters.
+        if inp.is_file():
+            shutil.copy2(inp, destination / inp.name)
+
+        # Restore the frozen input before moving the prior attempt.
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            dir=folder,
+            prefix=".islands.in.restore.",
+            delete=False
+        ) as tmp:
+            tmp.write(case["input"])
+            tmp_path = Path(tmp.name)
+
+        tmp_path.replace(inp)
+
+        print(
+            f"Restored frozen serial input: {case['directory']}",
+            file=sys.stderr
+        )
+
+    for p in outputs:
+        p.rename(destination / p.name)
 
     print(
         f"Archived previous attempt: {case['directory']}",
         file=sys.stderr
     )
+
 
 
 def pending(cases, plan):
@@ -179,7 +232,7 @@ def pending(cases, plan):
 
             for case in pair:
 
-                archive(case, stamp)
+                archive(case, stamp, plan)
                 retry.add(case["task"])
 
     return keep, retry
@@ -191,6 +244,11 @@ def prepare():
 
     total = sum(not excluded(case) for case in plan["cases"])
     sweep.require(total == sweep.NSCHEDULED, "Unexpected benchmark scope.")
+
+    # Validate all prepared inputs before archiving any attempts.
+    for case in plan["cases"]:
+        if not excluded(case):
+            rewritten_input(case, plan)
 
     selected = []
     retained = 0

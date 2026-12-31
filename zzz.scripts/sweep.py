@@ -32,7 +32,7 @@ SIZES = {
 
 PAIRED = ("10k",)
 NCASES = 660
-NSCHEDULED = 640
+NSCHEDULED = 540
 NGROUPS = NARRAY = 90
 
 MODES = (
@@ -745,6 +745,7 @@ def prepare():
         "binaries": frozen_binaries,
         "configuration_sha256": digest(CONFIG),
         "code_sha256": digest(Path(__file__)),
+        "scope_sha256": digest(ROOT / "zzz.scripts/benchmark_scope.py"),
         "production": regression,
         "assets": assets,
         "populations": populations,
@@ -774,7 +775,7 @@ def prepare():
     })
 
     print("PASS: All four nested molecular populations verified.")
-    print(f"PASS: {NSCHEDULED} scheduled calculations, 20 exclusions, {NGROUPS} groups.")
+    print(f"PASS: {NSCHEDULED} scheduled calculations, {NCASES-NSCHEDULED} exclusions, {NGROUPS} groups.")
 
 
 def verify(full=False, task=None):
@@ -783,7 +784,8 @@ def verify(full=False, task=None):
 
     require(
         plan["configuration_sha256"] == digest(CONFIG)
-        and plan["code_sha256"] == digest(Path(__file__)),
+        and plan["code_sha256"] == digest(Path(__file__))
+        and plan["scope_sha256"] == digest(ROOT / "zzz.scripts/benchmark_scope.py"),
         "Frozen configuration or execution code changed."
     )
 
