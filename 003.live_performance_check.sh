@@ -261,9 +261,9 @@ for case in plan["cases"]:
         ))
 
 
-print("\nFINAL COMPREHENSIVE SERIAL AND MPI EDS BENCHMARK")
+print("\n2,447,319 MOLECULE MPI EDS STRESS TEST")
 print(f"1O86 | {planned} scheduled calculations | MPI-40 | Arrays: {', '.join(sorted(job_ids)) or 'Not submitted'}")
-print(f"Excluded large-scale MPI EDS OFF: {NCASES-planned}")
+print("MPI EDS ON only | no matched baseline")
 print(f"{NARRAY} groups | Maximum concurrent nodes: 8\n")
 header = f"{'Population':<12}" + "".join(f"{m:>18}" for m in MODES) + f"{'Progress':>12}"
 print(header)
@@ -285,7 +285,7 @@ print("\nCell order: " + " / ".join(MODES))
 print("D=Done R=Running W=Waiting A=Ready F=Failed T=Timeout I=Incomplete M=Missing ?=Unknown -=Not scheduled")
 for pop in populations:
     print(f"\nTESTSET: {pop}")
-    header = f"{'Clustering method':<30}" + "".join(f"{'Cutoff '+str(i):>14}" for i in range(1,11))
+    header = f"{'Clustering method':<30}" + "".join(f"{'Cutoff '+str(i):>14}" for i in range(1,4))
     print(header)
     print("-"*len(header))
     for method in methods:

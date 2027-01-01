@@ -23,55 +23,31 @@ ROOT = Path(__file__).resolve().parent.parent
 CONFIG = ROOT / "000.configuration.sh"
 PLAN = ROOT / "zzz.inputs/experiment.json"
 
-SIZES = {
-    "10k": 10000,
-    "100k": 100000,
-    "500k": 500000,
-    "1M": 1000000,
+SIZES = {"2p45M": 2447319}
+
+PAIRED = ()
+NCASES = NSCHEDULED = NGROUPS = NARRAY = 18
+
+MODES = ("mpi_eds_on",)
+
+STRESS_CUTOFFS = {
+    "HMS_Islands": ("-5", "-3", "-1"),
+    "TAN_Islands": ("1.0", "0.7", "0.5"),
+    "VOL_Islands": ("1.0", "0.9", "0.5"),
+    "FMS_Islands": ("0", "3", "10"),
+    "FPS_Cartesian_Islands": ("0", "5", "9"),
+    "FPS_MultiGrid_Islands": ("0", "5", "9"),
 }
 
-PAIRED = ("10k",)
-NCASES = 660
-NSCHEDULED = 540
-NGROUPS = NARRAY = 90
-
-MODES = (
-    "serial_eds_off",
-    "serial_eds_on",
-    "mpi_eds_off",
-    "mpi_eds_on",
-)
-
-DEDICATED = {
-    "HMS_Islands",
-    "VOL_Islands",
-    "FPS_Cartesian_Islands",
-}
 
 def combinations(population):
     if population not in SIZES:
         raise ValueError(population)
-
-    modes = [("mpi_40", "yes"), ("mpi_40", "no")]
-
-    if population in ("10k", "100k"):
-        modes.insert(0, ("serial", "yes"))
-
-    if population == "10k":
-        modes.append(("serial", "no"))
-
-    return tuple(modes)
+    return (("mpi_40", "yes"),)
 
 
 def case_timeout(plan, case):
-    population = case["testset"]
-
-    if population in ("10k", "100k"):
-        return plan["case_timeout"]["small"][population]
-
-    kind = "dedicated" if case["method"] in DEDICATED else "shared"
-
-    return plan["case_timeout"][population][kind][case["eds_setting"]]
+    return plan["case_timeout"]["2p45M"]
 
 
 def mode_label(mode, setting):
@@ -79,96 +55,33 @@ def mode_label(mode, setting):
         "on" if setting == "yes" else "off"
     )
 
+
 def group_text(plan):
-    groups = {}
-    positions = {}
 
-    for case in plan["cases"]:
-        method = case["method"]
-        cutoff = str(case["cutoff"])
-        population = case["testset"]
+    expected = [
+        (method, values[i])
+        for i in range(3)
+        for method, values in STRESS_CUTOFFS.items()
+    ]
 
-        positions.setdefault((method, cutoff), len(positions))
-
-        bucket = ""
-
-        if method in DEDICATED:
-            bucket = "1M" if population == "1M" else "500k"
-
-        groups.setdefault((method, cutoff, bucket), []).append(case)
+    cases = plan["cases"]
 
     require(
-        len(groups) == NARRAY,
-        "Incorrect number of array groups."
-    )
-
-    rows = []
-
-    for key in sorted(groups, key=lambda k: (
-            positions[k[:2]] % 10,
-            positions[k[:2]] // 10,
-            k[2] == "1M")):
-
-        method, cutoff, bucket = key
-        cases = groups[key]
-
-        if bucket == "500k":
-            populations = ("10k", "100k", "500k")
-        elif bucket == "1M":
-            populations = ("1M",)
-        else:
-            populations = tuple(SIZES)
-
-        expected = {
-            (p, m, e)
-            for p in populations
-            for m, e in combinations(p)
-        }
-
-        require(
-            len(cases) == len(expected)
-            and {
-                (c["testset"], c["mode"], c["eds_setting"])
-                for c in cases
-            } == expected,
-            f"Incorrect array group: {key}"
+        len(cases) == NCASES
+        and [(c["method"], str(c["cutoff"])) for c in cases] == expected
+        and [c["task"] for c in cases] == list(range(1, 19))
+        and all(
+            c["testset"] == "2p45M"
+            and c["mode"] == "mpi_40"
+            and c["eds_setting"] == "yes"
+            and c["execution_mode"] == "mpi_eds_on"
+            for c in cases
         )
-
-        included = [
-            c for c in cases
-            if not excluded(c)
-        ]
-
-        limits = [
-            case_timeout(plan, c)
-            for c in included
-        ]
-
-        require(
-            all(t > 0 for t in limits)
-            and sum(limits) <= 192*3600,
-            f"Array time budget exceeded: {key}"
-        )
-
-        cases.sort(key=lambda c: (
-            list(SIZES).index(c["testset"]),
-            combinations(c["testset"]).index(
-                (c["mode"], c["eds_setting"])
-            )
-        ))
-
-        rows.append([c["task"] for c in cases])
-
-    require(
-        sorted(t for row in rows for t in row)
-        == list(range(1, NCASES + 1)),
-        "Duplicate or missing tasks."
+        and 0 < plan["case_timeout"]["2p45M"] <= 192*3600,
+        "Incorrect stress-test array mapping."
     )
 
-    return "".join(
-        "\t".join(map(str, row)) + "\n"
-        for row in rows
-    )
+    return "".join(str(c["task"]) + "\n" for c in cases)
 
 
 PARAM = "similarity_island_use_early_descriptor_screening"
@@ -338,6 +251,152 @@ def production(binary_shas):
     }
 
 
+
+
+
+
+def prepare_full_library(ligand, sample, target, metadata):
+    n = SIZES["2p45M"]
+
+    require(
+        digest(ligand) == sample["sample_sha256"],
+        "1M sample changed."
+    )
+
+    indices = sample["selected_record_indices_1_based"]
+
+    require(
+        sample["sample_population"] == 1000000
+        and sample["original_relative_order_preserved"]
+        and len(indices) == 1000000
+        and indices == sorted(set(indices))
+        and 1 <= indices[0] <= indices[-1] <= n,
+        "Invalid original 1M sampling metadata."
+    )
+
+    explicit = os.environ.get("STRESS_SOURCE", "")
+
+    if explicit:
+        source = Path(explicit).resolve()
+    else:
+        candidates = {
+            Path(v).resolve()
+            for k, v in sample.items()
+            if "source" in k.lower()
+            and isinstance(v, str)
+            and v.lower().endswith(".mol2")
+            and Path(v).is_file()
+        }
+
+        require(
+            len(candidates) == 1,
+            "Set STRESS_SOURCE to the original full MOL2 library."
+        )
+
+        source = candidates.pop()
+
+    require(
+        source.is_file(),
+        f"Missing original library: {source}"
+    )
+
+    require(
+        source != target.resolve()
+        and not target.is_symlink(),
+        "Invalid full-library destination."
+    )
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+
+    tmp = target.with_suffix(".mol2.tmp")
+
+    require(
+        not tmp.exists(),
+        f"Unfinished copy exists: {tmp}"
+    )
+
+    def inspect(path):
+        h = hashlib.sha256()
+        total = 0
+
+        with path.open("rb") as stream:
+            for line in stream:
+                h.update(line)
+                total += line.strip() == b"@<TRIPOS>MOLECULE"
+
+        require(
+            total == n,
+            f"Expected {n:,} records; found {total:,}."
+        )
+
+        require(
+            h.hexdigest() == sample["source_sha256"],
+            "Full-library checksum differs from original source."
+        )
+
+    if not target.exists():
+
+        require(
+            not metadata.exists(),
+            "Metadata exists without library."
+        )
+
+        stamp = signature(source)
+
+        try:
+
+            with source.open("rb") as inp, tmp.open("xb") as out:
+                shutil.copyfileobj(inp, out, 8*1024*1024)
+
+            require(
+                signature(source) == stamp,
+                "Source changed during copy."
+            )
+
+            inspect(tmp)
+
+            tmp.chmod(0o444)
+            tmp.replace(target)
+
+        finally:
+
+            if tmp.exists():
+                tmp.unlink()
+
+    else:
+
+        inspect(target)
+
+    record = {
+        "selection": "complete_original_library",
+        "source": str(source),
+        "source_sha256": sample["source_sha256"],
+        "source_population": n,
+        "sample_population": n,
+        "sample_sha256": sample["source_sha256"],
+        "parent_sample_sha256": sample["sample_sha256"],
+        "parent_population": 1000000,
+        "original_relative_order_preserved": True,
+        "selected_record_range_1_based": [1, n],
+    }
+
+    if metadata.exists():
+
+        require(
+            read(metadata) == record,
+            "Full-library metadata changed."
+        )
+
+    else:
+
+        write_json(metadata, record)
+        metadata.chmod(0o444)
+
+    print(f"PASS: All {n:,} original molecular records retained.")
+    print("PASS: Full library is byte-identical to the original source.")
+    print("PASS: No sampling or reordering performed.")
+
+
 def prepare():
 
     if PLAN.exists():
@@ -347,112 +406,132 @@ def prepare():
     require(
         os.environ["SYSTEM"] == "1O86"
         and os.environ["TESTSETS"].split() == list(SIZES)
-        and os.environ["PAIRED_TESTSETS"].split() == list(PAIRED)
-        and int(os.environ["MPI_RANKS"]) == 40,
-        "Unexpected experiment design."
+        and not os.environ["PAIRED_TESTSETS"].split()
+        and int(os.environ["MPI_RANKS"]) == 40
+        and int(os.environ["CASE_TIMEOUT"]) == 691200,
+        "Incorrect stress-test configuration."
     )
 
-    old = Path(os.environ["OLD_RUN"])
-    binaries = {
-        "serial": Path(os.environ["DOCK_SERIAL"]),
-        "mpi_40": Path(os.environ["DOCK_BIN"]),
-    }
-    binary_shas = {}
-    for binary in binaries.values():
-        sha = digest(binary)
-        expected = [
-            line.split()[0]
-            for line in (binary.parent / "SHA256SUMS").read_text().splitlines()
-            if line.split()[-1].lstrip("*") == binary.name
-        ]
-        require(expected == [sha] and os.access(binary, os.X_OK)
-                and PARAM.encode() in binary.read_bytes(),
-                f"Incorrect production executable: {binary}")
-        binary_shas[binary.name] = sha
-
-    historical = {}
-
-    for variable, populations, count in (
-        ("PREVIOUS_RUN", ("10k", "100k"), 420),
-        ("LARGE_RUN", ("500k", "1M"), 240),
-    ):
-        previous = read(
-            Path(os.environ[variable]) / "zzz.inputs/experiment.json"
-        )
+    for method, _, env, _ in METHODS:
 
         require(
-            previous["system"] == "1O86"
-            and previous["ranks"] == 40
-            and len(previous["cases"]) == count,
-            f"Invalid historical manifest: {variable}"
+            tuple(os.environ[env].split()) == STRESS_CUTOFFS[method],
+            f"Unexpected stress cutoffs: {method}"
         )
 
-        for pop in populations:
-            historical[pop] = previous
+    previous = Path(os.environ["PREVIOUS_RUN"]).resolve()
 
-    regression = production(binary_shas)
+    prior = read(
+        previous / "zzz.inputs/experiment.json"
+    )
 
-    manifests = {}
-    metadata = {}
-    output_bytes = 0
+    pop = prior["populations"]["1M"]
 
-    for name in SIZES:
+    require(
+        prior["system"] == "1O86"
+        and prior["ranks"] == 40
+        and pop["population"] == 1000000
+        and prior["production"]["source_revision"]
+            == "4a10959232accec6e24dc923a7b85f32fe55316f",
+        "Unexpected completed benchmark."
+    )
 
-        parent_name = name
-        folder = old / "zzz.testset" / parent_name
+    old_base = Path("zzz.testset/1M")
+    base = Path("zzz.testset/2p45M")
 
-        m = read(folder / "zzz.inputs/experiment.json")
+    ligand = base / "zzz.inputs/ligands_2p45M.mol2"
+    sampling = base / "zzz.inputs/sampling.json"
 
-        require(
-            m["system"] == "1O86"
-            and m["population"] == SIZES[parent_name]
-            and m["ranks"] == 40
-            and len(m["cases"]) == 60,
-            f"Invalid historical manifest: {name}"
-        )
+    old_ligand = Path(pop["ligand"])
 
-        manifests[name] = m
-
-        sample = read(folder / "zzz.inputs/sampling.json")
-
-        require(
-            sample["sample_population"] == SIZES[parent_name]
-            and sample["sample_sha256"] == m["assets"][m["ligand"]]
-            and sample["original_relative_order_preserved"],
-            f"Invalid molecular sample: {name}"
-        )
-
-        metadata[name] = sample
-
-        history = historical[name]
-        old_ligand = history["populations"][name]["ligand"]
-
-        require(
-            history["assets"][old_ligand]["sha256"]
-            == sample["sample_sha256"],
-            f"Historical sample changed: {name}"
-        )
-
-        count = 60 * len(combinations(name))
-
-        if name in ("500k", "1M"):
-            count -= 10
-
-        output_bytes += count * (folder / m["ligand"]).stat().st_size
-
-    print(
-        f"Approximate MOL2 output (input-size proxy): "
-        f"{output_bytes / 1024**4:.2f} TiB"
+    sample = read(
+        Path(os.environ["OLD_RUN"])
+        / old_base / "zzz.inputs/sampling.json"
     )
 
     require(
-        shutil.disk_usage(ROOT).free > output_bytes,
+        prior["assets"][str(old_ligand)]["sha256"]
+            == sample["sample_sha256"],
+        "1M manifest and sample metadata differ."
+    )
+
+    templates = {}
+    estimated = 0
+
+    for method, cutoffs in STRESS_CUTOFFS.items():
+
+        for cutoff in cutoffs:
+
+            match = [
+                c for c in prior["cases"]
+                if c["testset"] == "1M"
+                and c["method"] == method
+                and str(c["cutoff"]) == cutoff
+                and c["execution_mode"] == "mpi_eds_on"
+            ]
+
+            require(
+                len(match) == 1,
+                f"Missing frozen template: {method}/{cutoff}"
+            )
+
+            case = match[0]
+            folder = previous / case["directory"]
+            record = read(folder / "statistics.json")
+
+            require(
+                record["status"] == "completed"
+                and record["population"] == 1000000
+                and record["binary_sha256"]
+                    == prior["binaries"]["mpi_40"]["sha256"],
+                f"Incomplete source configuration: {folder}"
+            )
+
+            templates[method, cutoff] = case
+
+            estimated += sum(
+                (folder / f).stat().st_size
+                for f in (
+                    "islands_clustered.mol2",
+                    "islands.out",
+                    "execution.log"
+                )
+            )
+
+    needed = int(
+        1.25 * (SIZES["2p45M"] / 1000000) * (
+            estimated
+            + (previous / old_ligand).stat().st_size
+        )
+    )
+
+    print(
+        f"Estimated filesystem requirement: {needed/1024**3:.1f} GiB"
+    )
+
+    require(
+        shutil.disk_usage(ROOT).free > needed,
         "Insufficient filesystem free space."
     )
 
     assets = {}
 
-    def snapshot(source, dest, expected, executable=False):
+    def register(dest, sha):
+
+        target = ROOT / dest
+
+        require(
+            not target.is_symlink()
+            and digest(target) == sha,
+            f"Asset checksum mismatch: {target}"
+        )
+
+        assets[str(dest)] = {
+            "sha256": sha,
+            "signature": signature(target)
+        }
+
+    def snapshot(source, dest, sha, executable=False):
 
         target = ROOT / dest
 
@@ -470,34 +549,81 @@ def prepare():
             shutil.copyfile(source, tmp)
 
             require(
-                digest(tmp) == expected,
-                f"Input checksum mismatch: {source}"
+                digest(tmp) == sha,
+                f"Invalid copied asset: {source}"
             )
 
             tmp.chmod(0o555 if executable else 0o444)
-
             tmp.replace(target)
 
-        require(
-            digest(target) == expected,
-            f"Snapshot mismatch: {target}"
-        )
+        register(dest, sha)
 
-        assets[str(dest)] = {
-            "sha256": expected,
-            "signature": signature(target),
-        }
+    binaries = {
+        "serial": Path(os.environ["DOCK_SERIAL"]),
+        "mpi_40": Path(os.environ["DOCK_BIN"])
+    }
+
+    shas = {
+        p.name: digest(p)
+        for p in binaries.values()
+    }
+
+    regression = production(shas)
 
     frozen_binaries = {}
-    for mode, binary in binaries.items():
-        dest = Path("zzz.executables") / binary.name
-        snapshot(binary, dest, binary_shas[binary.name], True)
-        frozen_binaries[mode] = {"path": str(dest), "sha256": binary_shas[binary.name]}
 
-    binary = binaries["mpi_40"]
+    for mode, binary in binaries.items():
+
+        require(
+            os.access(binary, os.X_OK)
+            and PARAM.encode() in binary.read_bytes(),
+            f"Invalid production executable: {binary}"
+        )
+
+        dest = Path("zzz.executables") / binary.name
+
+        snapshot(binary, dest, shas[binary.name], True)
+
+        frozen_binaries[mode] = {
+            "path": str(dest),
+            "sha256": shas[binary.name]
+        }
+
+    prepare_full_library(
+        previous / old_ligand,
+        sample,
+        ROOT / ligand,
+        ROOT / sampling
+    )
+
+    m = read(ROOT / sampling)
+
+    register(ligand, m["sample_sha256"])
+    register(sampling, digest(ROOT / sampling))
+
+    for rel in pop["assets"]:
+
+        rel = Path(rel)
+
+        if rel == old_ligand or rel.name == "sampling.json":
+            continue
+
+        relative = rel.relative_to(old_base)
+
+        require(
+            relative.parts[0] == "zzz.inputs"
+            and ".." not in relative.parts,
+            f"Unexpected source asset: {rel}"
+        )
+
+        snapshot(
+            previous / rel,
+            base / relative,
+            prior["assets"][str(rel)]["sha256"]
+        )
 
     for meta in sorted(
-        (binary.parent.parent / "metadata").glob("*")
+        (binaries["mpi_40"].parent.parent / "metadata").glob("*")
     ):
 
         if meta.is_file():
@@ -509,237 +635,91 @@ def prepare():
             )
 
     cases = []
-    populations = {}
 
-    for name in SIZES:
+    for i in range(3):
 
-        m = manifests[name]
+        for method, cutoffs in STRESS_CUTOFFS.items():
 
-        source = old / "zzz.testset" / name
+            cutoff = cutoffs[i]
+            template = templates[method, cutoff]
 
-        base = Path("zzz.testset") / name
+            dest = (
+                base / "zzz.results/mpi_eds_on"
+                / method / template["name"]
+            )
 
-        ligand = base / m["ligand"]
-
-        files = []
-
-        for rel, checksum in m["assets"].items():
-
-            p = Path(rel)
-
-            if not p.parts or p.parts[0] != "zzz.inputs":
-                continue
-
-            require(
-                not p.is_absolute() and ".." not in p.parts,
-                f"Invalid frozen asset: {p}"
+            params = dict(
+                line.split(None, 1)
+                for line in template["input"].splitlines()
+                if line.strip()
+                and not line.lstrip().startswith("#")
             )
 
             require(
-                historical[name]["assets"][str(base / p)]["sha256"]
-                == checksum,
-                f"Historical input differs: {base / p}"
+                params[PARAM] == "yes",
+                "EDS template not enabled."
             )
 
-            snapshot(source / p, base / p, checksum)
+            for key, value in tuple(params.items()):
 
-            files.append(str(base / p))
+                if value.startswith("../"):
 
-        require(
-            str(ligand) in assets,
-            f"Missing ligand snapshot: {name}"
-        )
+                    rel = (
+                        previous / template["directory"] / value
+                    ).resolve().relative_to(previous)
 
-        populations[name] = {
-            "population": SIZES[name],
-            "ligand": str(ligand),
-            "assets": files,
-        }
-
-        for method, metric, cutoff_env, scores in METHODS:
-
-            selected = [
-                c for c in m["cases"]
-                if c["method"] == method
-            ]
-
-            require(
-                [str(c["cutoff"]) for c in selected]
-                == os.environ[cutoff_env].split(),
-                f"Incorrect historical cutoffs: {name}/{method}"
-            )
-
-            for template in selected:
-
-                params = dict(
-                    line.split(None, 1)
-                    for line in template["input"].splitlines()
-                    if line.strip()
-                    and not line.lstrip().startswith("#")
-                )
-
-                require(
-                    params["similarity_island_scoring_type"] == metric
-                    and params[f"similarity_island_{metric}_cutoff"]
-                        == str(template["cutoff"]),
-                    "Historical parameter mismatch."
-                )
-
-                params.pop(PARAM, None)
-
-                for mode, setting in combinations(name):
-                    label = mode_label(mode, setting)
-                    dest = base / "zzz.results" / label / method / template["name"]
-
-                    p = dict(params)
-
-                    # Recalculate paths because EDS adds a directory level.
-
-                    for key, value in tuple(p.items()):
-
-                        if value.startswith("../"):
-
-                            old_path = (
-                                source / template["directory"] / value
-                            ).resolve()
-
-                            relative = old_path.relative_to(
-                                source.resolve()
-                            )
-
-                            require(
-                                relative.parts[0] == "zzz.inputs",
-                                f"Unexpected input: {value}"
-                            )
-
-                            target = (
-                                ligand if relative == Path(m["ligand"])
-                                else base / relative
-                            )
-
-                            require(
-                                str(target) in assets
-                                or all(
-                                    str(target) + suffix in assets
-                                    for suffix in (".bmp", ".nrg")
-                                ),
-                                f"Unverified input path: {target}"
-                            )
-
-                            p[key] = os.path.relpath(
-                                ROOT / target,
-                                ROOT / dest
-                            )
-
-                        elif value.startswith("/"):
-
-                            raise RuntimeError(
-                                f"Unexpected absolute input: {value}"
-                            )
-
-                    # All six scoring methods now support EDS.
-
-                    p[PARAM] = setting
-
-                    text = "".join(
-                        f"{key:<65} {value}\n"
-                        for key, value in p.items()
-                    )
-
-                    prior = next(
-                        c for c in historical[name]["cases"]
-                        if c["testset"] == name
-                        and c["directory"] == str(dest)
+                    target = (
+                        ligand if rel == old_ligand
+                        else base / rel.relative_to(old_base)
                     )
 
                     require(
-                        prior["input"] == text,
-                        f"Historical calculation parameters differ: {dest}"
-                    )
-
-                    folder = ROOT / dest
-
-                    folder.mkdir(parents=True, exist_ok=True)
-
-                    require(
-                        not any(
-                            (folder / f).exists()
-                            for f in (
-                                "statistics.json",
-                                "islands.out",
-                                "execution.log",
-                                "islands_clustered.mol2",
-                            )
+                        str(target) in assets
+                        or all(
+                            str(target)+ext in assets
+                            for ext in (".bmp", ".nrg")
                         ),
-                        f"Existing calculation: {folder}"
+                        f"Unverified asset: {target}"
                     )
 
-                    (folder / "islands.in").write_text(text)
+                    params[key] = os.path.relpath(
+                        ROOT / target, ROOT / dest
+                    )
 
-                    cases.append({
-                        **template,
-                        "directory": str(dest),
-                        "input": text,
-                        "testset": name,
-                        "eds_setting": setting,
-                        "mode": mode,
-                        "execution_mode": label,
-                        "metrics": scores,
-                    })
+                elif value.startswith("/"):
 
-        scheduled = sum(
-            not excluded(c)
-            for c in cases
-            if c["testset"] == name
-        )
+                    raise RuntimeError(
+                        f"Unexpected absolute input: {value}"
+                    )
 
-        print(f"PASS: {name}: {scheduled} scheduled calculations prepared.")
+            text = "".join(
+                f"{k:<65} {v}\n"
+                for k, v in params.items()
+            )
 
-    previous = set()
+            folder = ROOT / dest
 
-    reference = metadata["10k"]["source_sha256"]
+            folder.mkdir(parents=True, exist_ok=True)
 
-    for name, n in SIZES.items():
+            require(
+                not any(
+                    p.name != "islands.in"
+                    for p in folder.iterdir()
+                ),
+                f"Existing calculation output: {folder}"
+            )
 
-        data = metadata[name]
-        indices = data["selected_record_indices_1_based"]
-        current = set(indices)
+            (folder / "islands.in").write_text(text)
 
-        require(
-            data["source_sha256"] == reference
-            and len(current) == len(indices) == n
-            and indices == sorted(indices)
-            and previous <= current,
-            f"Nested molecular population violation: {name}"
-        )
+            cases.append({
+                **template,
+                "task": len(cases)+1,
+                "testset": "2p45M",
+                "directory": str(dest),
+                "input": text
+            })
 
-        previous = current
-
-    order = {
-        name: i for i, name in enumerate(SIZES)
-    }
-
-    cases.sort(
-        key=lambda c: (
-            order[c["testset"]],
-            c["task"],
-            combinations(c["testset"]).index((c["mode"], c["eds_setting"])),
-        )
-    )
-
-    for task, case in enumerate(cases, 1):
-
-        case["task"] = task
-
-    require(
-        len(cases) == NCASES
-        and len({c["directory"] for c in cases}) == NCASES,
-        "Invalid experiment size."
-    )
-
-    PLAN.parent.mkdir(parents=True, exist_ok=True)
-
-    write_json(PLAN, {
+    manifest = {
         "system": "1O86",
         "ranks": 40,
         "binaries": frozen_binaries,
@@ -748,34 +728,30 @@ def prepare():
         "scope_sha256": digest(ROOT / "zzz.scripts/benchmark_scope.py"),
         "production": regression,
         "assets": assets,
-        "populations": populations,
-        "paired_testsets": list(PAIRED),
-        "cases": cases,
-        "case_timeout": {
-            "small": {
-                p: int(os.environ["CASE_TIMEOUT_" + p.upper()])
-                for p in ("10k", "100k")
-            },
-            **{
-                p: {
-                    kind: {
-                        setting: int(os.environ[
-                            f"CASE_TIMEOUT_{p.upper()}_{kind.upper()}_{label}"
-                        ])
-                        for setting, label in (
-                            ("yes", "ON"),
-                            ("no", "OFF")
-                        )
-                    }
-                    for kind in ("dedicated", "shared")
-                }
-                for p in ("500k", "1M")
+        "populations": {
+            "2p45M": {
+                "population": SIZES["2p45M"],
+                "ligand": str(ligand),
+                "assets": [
+                    r for r in assets
+                    if r.startswith(str(base)+"/")
+                ]
             }
         },
-    })
+        "paired_testsets": [],
+        "cases": cases,
+        "case_timeout": {
+            "2p45M": int(os.environ["CASE_TIMEOUT"])
+        },
+    }
 
-    print("PASS: All four nested molecular populations verified.")
-    print(f"PASS: {NSCHEDULED} scheduled calculations, {NCASES-NSCHEDULED} exclusions, {NGROUPS} groups.")
+    group_text(manifest)
+
+    PLAN.parent.mkdir(parents=True, exist_ok=True)
+
+    write_json(PLAN, manifest)
+
+    print("PASS: 18 independent MPI-40 EDS ON stress-test configurations.")
 
 
 def verify(full=False, task=None):
@@ -800,7 +776,7 @@ def verify(full=False, task=None):
             for v in plan["binaries"].values()
         })
         and Counter((c["testset"], c["mode"], c["eds_setting"]) for c in plan["cases"])
-            == Counter({(p, m, e): 60 for p in SIZES for m, e in combinations(p)}),
+            == Counter({(p, m, e): 18 for p in SIZES for m, e in combinations(p)}),
         "Invalid array mapping."
     )
 

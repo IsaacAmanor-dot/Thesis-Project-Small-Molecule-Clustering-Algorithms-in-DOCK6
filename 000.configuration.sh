@@ -14,29 +14,18 @@ export DOCK_BIN="$BUILD_ROOT/executables/dock6.mpi"
 export DOCK_SERIAL="$BUILD_ROOT/executables/dock6.serial"
 
 export SYSTEM="1O86"
-export TESTSETS="10k 100k 500k 1M"
-export PAIRED_TESTSETS="10k"
-export PREVIOUS_RUN="$THESIS_ROOT/005_29_12_2026_100k_Four_Way_MPI_EDS_Benchmark/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6"
+export TESTSETS="2p45M"
+export PAIRED_TESTSETS=""
+export PREVIOUS_RUN="$THESIS_ROOT/008_30_12_2026_Final_Comprehensive_SMI_Benchmark/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6"
 
-export LARGE_RUN="$THESIS_ROOT/006_29_12_2026_Large_Scale_MPI_EDS_Benchmark/Thesis-Project-Small-Molecule-Clustering-Algorithms-in-DOCK6"
+export STRESS_SOURCE="${STRESS_SOURCE:-}"
 
 export SMI_OUTPUT_THREADS=8
 
 export PARTITION="rn-long-40core"
 export WALLTIME="8-08:00:00"
-# Maximum aggregate application time per array group: 192 hours.
-export CASE_TIMEOUT_10K=21600
-export CASE_TIMEOUT_100K=43200
-
-export CASE_TIMEOUT_500K_DEDICATED_ON=86400
-export CASE_TIMEOUT_500K_DEDICATED_OFF=388800
-export CASE_TIMEOUT_500K_SHARED_ON=43200
-export CASE_TIMEOUT_500K_SHARED_OFF=86400
-
-export CASE_TIMEOUT_1M_DEDICATED_ON=172800
-export CASE_TIMEOUT_1M_DEDICATED_OFF=518400
-export CASE_TIMEOUT_1M_SHARED_ON=86400
-export CASE_TIMEOUT_1M_SHARED_OFF=259200
+# Leave eight hours for validation and cleanup.
+export CASE_TIMEOUT=691200
 
 export MPI_RANKS=40
 
@@ -52,9 +41,9 @@ export PATH="/cm/shared/apps/slurm/current/bin:$PATH"
 export OMP_NUM_THREADS=1
 export PYTHON="${PYTHON:-python3}"
 
-export HMS_CUTOFFS="-5 -4 -3 -2 -1 0 1 3 5 10"
-export TAN_CUTOFFS="1.0 0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1"
-export VOL_CUTOFFS="1.0 0.9 0.8 0.7 0.6 0.5 0.4 0.3 0.2 0.1"
-export FMS_CUTOFFS="0 1 2 3 4 5 7 10 15 20"
-export FPS_CARTESIAN_CUTOFFS="0 1 2 3 4 5 6 7 8 9"
-export FPS_MULTIGRID_CUTOFFS="0 1 2 3 4 5 6 7 8 9"
+export HMS_CUTOFFS="-5 -3 -1"
+export TAN_CUTOFFS="1.0 0.7 0.5"
+export VOL_CUTOFFS="1.0 0.9 0.5"
+export FMS_CUTOFFS="0 3 10"
+export FPS_CARTESIAN_CUTOFFS="0 5 9"
+export FPS_MULTIGRID_CUTOFFS="0 5 9"
