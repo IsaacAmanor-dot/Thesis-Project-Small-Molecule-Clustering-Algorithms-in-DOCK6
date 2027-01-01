@@ -35,7 +35,7 @@ for RECEIPT_FILE in "$RECEIPT" zzz.logs/submission_history.txt; do
 
 done
 
-test "$(wc -l < zzz.inputs/array_groups.tsv)" -eq 90
+test "$(wc -l < zzz.inputs/array_groups.tsv)" -eq 18
 
 "$PYTHON" zzz.scripts/sweep.py verify
 
@@ -44,12 +44,12 @@ GROUPS_TO_RUN=$(
 )
 
 if [[ -z "$GROUPS_TO_RUN" ]]; then
-    echo "All experimental pairs are complete."
+    echo "All stress-test calculations are complete."
     exit 0
 fi
 
-if [[ "$GROUPS_TO_RUN" == "$(seq -s, 1 90)" ]]; then
-    GROUPS_TO_RUN="1-90"
+if [[ "$GROUPS_TO_RUN" == "$(seq -s, 1 18)" ]]; then
+    GROUPS_TO_RUN="1-18"
 fi
 
 JOB_ID=$(sbatch --parsable \
@@ -63,7 +63,7 @@ JOB_ID=$(sbatch --parsable \
     --mem=0 \
     --requeue \
     --time="$WALLTIME" \
-    --job-name=SMI_FINAL \
+    --job-name=SMI_STRESS \
     --chdir="$WORK_ROOT" \
     --output=zzz.logs/sweep_%A_%a.out \
     --error=zzz.logs/sweep_%A_%a.err \

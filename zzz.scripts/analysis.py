@@ -361,7 +361,7 @@ def main(preliminary=False, same_node=False):
         result["mpi_parallel_efficiency_eds_on"] = e/40 if e is not None else None
         compared.append(result)
 
-    out = OUT / "revised_scope" / ("preliminary" if preliminary else "final")
+    out = OUT / "stress_test" / ("preliminary" if preliminary else "final")
     csvfile(out / "case_status.csv", statuses)
     csvfile(out / "run_statistics.csv", rows)
     csvfile(out / "mpi_rank_timings.csv", ranks)
@@ -369,7 +369,7 @@ def main(preliminary=False, same_node=False):
     usable = [r for r in compared if r["eligible"]]
     print(f"Validated calculations: {len(rows)}/{scheduled_count}")
     print(f"Excluded calculations: {len(plan['cases'])-scheduled_count}")
-    print(f"Scientifically identical same-node groups: {len(usable)}/{matched_count}")
+    print("Stress test only: no serial/MPI EDS OFF identity or speedup baseline.")
 
     if not preliminary:
         require(len(rows) == scheduled_count and len(usable) == matched_count,
@@ -448,7 +448,7 @@ def main(preliminary=False, same_node=False):
         return bool(plotted)
 
     for pop in SIZES:
-        for key in list(specs) + ["speedup"]:
+        for key in specs:
             if key != "speedup" and not any(r["testset"] == pop and r.get(key) is not None for r in rows):
                 continue
             fig, axes = plt.subplots(2,3,figsize=(15,8),constrained_layout=True)
@@ -464,22 +464,6 @@ def main(preliminary=False, same_node=False):
             fig.suptitle(f"1O86 | {SIZES[pop]:,} molecules")
             save(fig, out/"figures"/pop/f"all_methods_{key}")
 
-    for method, _, _, _ in METHODS:
-        for cutoff in sorted({float(r["cutoff"]) for r in rows if r["method"] == method}):
-            fig, ax = plt.subplots(figsize=(7,5),constrained_layout=True)
-            for mode, (color,marker,ls) in styles.items():
-                g = sorted([r for r in rows if r["method"] == method and float(r["cutoff"]) == cutoff
-                            and r["execution_mode"] == mode], key=lambda r: r["population"])
-                if g:
-                    ax.plot([r["population"] for r in g], [r["elapsed_seconds"] for r in g],
-                            color=color, marker=marker, ls=ls, label=mode)
-            ax.set(xlabel="Molecular population", ylabel="Walltime (s)", xscale="log", yscale="log",
-                   title=f"{TITLES[method]} cutoff {cutoff:g}")
-            ax.set_xticks(list(SIZES.values()))
-            ax.set_xticklabels(list(SIZES))
-            ax.grid(alpha=0.2)
-            ax.legend(frameon=False)
-            save(fig, out/"figures"/"scaling"/method/f"cutoff_{cutoff:g}")
 
 
 if __name__ == "__main__":
