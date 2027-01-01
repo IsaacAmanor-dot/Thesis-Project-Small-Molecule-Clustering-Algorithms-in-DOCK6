@@ -12,6 +12,7 @@ import matplotlib.pyplot as plt
 
 from sweep import case_timeout, ROOT, METHODS, SIZES, MODES, NCASES, NGROUPS, combinations, mode_label, read, require, verify
 from benchmark_scope import excluded, REASON
+from scientific_identity import capture, generate
 
 PHASES = {
     "input_preparation_seconds": "input preparation",
@@ -152,7 +153,7 @@ def save(fig, path):
     plt.close(fig)
 
 
-def main(preliminary=False, same_node=False):
+def main(preliminary=False, same_node=False, identity_only=False):
 
     plan = verify(full=True)
 
@@ -174,6 +175,7 @@ def main(preliminary=False, same_node=False):
     statuses = []
     ranks = []
     pairs = {}
+    identity_data = {}
 
     keys = (
         "total_islands",
@@ -187,6 +189,9 @@ def main(preliminary=False, same_node=False):
     )
 
     for case in plan["cases"]:
+
+        if identity_only and case["testset"] not in ("10k", "100k"):
+            continue
 
         folder = ROOT / case["directory"]
 
@@ -236,6 +241,18 @@ def main(preliminary=False, same_node=False):
                 == record["mol2_sha256"],
             f"Invalid calculation: {path}"
         )
+
+        if case["testset"] in ("10k", "100k"):
+            require(record["testset"] == case["testset"]
+                    and record["method"] == case["method"]
+                    and record["configuration"] == case["name"]
+                    and float(record["cutoff"]) == float(case["cutoff"]),
+                    f"Identity metadata mismatch: {path}")
+            key = (case["testset"], case["method"], case["name"])
+            identity_data.setdefault(key, {})[case["execution_mode"]] = capture(record)
+
+        if identity_only:
+            continue
 
         shared = {
             key: record[key]
@@ -362,6 +379,14 @@ def main(preliminary=False, same_node=False):
         compared.append(result)
 
     out = OUT / "revised_scope" / ("preliminary" if preliminary else "final")
+    passed, total = generate(plan, identity_data, out / "identity",
+                             csvfile, save, TITLES)
+
+    if identity_only:
+        require(preliminary or passed == total,
+                "Identity validation incomplete or mismatched; see identity CSVs.")
+        return
+
     csvfile(out / "case_status.csv", statuses)
     csvfile(out / "run_statistics.csv", rows)
     csvfile(out / "mpi_rank_timings.csv", ranks)
@@ -372,7 +397,8 @@ def main(preliminary=False, same_node=False):
     print(f"Scientifically identical same-node groups: {len(usable)}/{matched_count}")
 
     if not preliminary:
-        require(len(rows) == scheduled_count and len(usable) == matched_count,
+        require(len(rows) == scheduled_count and len(usable) == matched_count
+                and passed == total,
                 "Final validation incomplete. Inspect matched_statistics.csv.")
 
     styles = {
@@ -488,7 +514,8 @@ if __name__ == "__main__":
 
     parser.add_argument("--preliminary", action="store_true")
     parser.add_argument("--same-node", action="store_true")
+    parser.add_argument("--identity-only", action="store_true")
 
     args = parser.parse_args()
 
-    main(args.preliminary, args.same_node)
+    main(args.preliminary, args.same_node, args.identity_only)
